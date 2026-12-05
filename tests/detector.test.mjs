@@ -284,6 +284,336 @@ describe('ClientLens Dual-Axis Detector', () => {
     assert.equal(res.clientContext.isEmbedded, true);
     assert.equal(res.policy, 'block_or_restrict');
   });
+
+  it('detects user-reported iOS 27.2 full-bleed in-app browser snapshot (440x956 / innerHeight 894)', () => {
+    const res = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent:
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1',
+        platform: 'iPhone',
+        vendor: 'Apple Computer, Inc.',
+        languages: ['en-US'],
+        hardwareConcurrency: 4,
+        deviceMemory: null,
+        maxTouchPoints: 5,
+        devicePixelRatio: 3,
+        userAgentData: null,
+        hasChromeObject: false,
+        pluginsCount: 5,
+        pdfViewerEnabled: true,
+        pointerFine: false,
+        canHover: false,
+        webgl: { supported: true, vendor: 'Apple Inc.', renderer: 'Apple GPU' },
+        screen: { width: 440, height: 956, availWidth: 440, availHeight: 956 },
+        viewport: { innerWidth: 440, innerHeight: 894, outerWidth: 440, outerHeight: 894 },
+        webviewBridges: [],
+        referrer: '',
+        historyLength: 2,
+        hasOpener: false,
+        navigationType: 'navigate',
+        timeZone: 'Asia/Singapore',
+        timezoneOffset: -480,
+        speechVoicesCount: 0,
+      }),
+      null,
+      {
+        pointerMoves: 16,
+        organicCurvature: true,
+        untrustedEvents: 0,
+        zeroCoordClicks: 0,
+        scrollEvents: 538,
+        hasFocus: false,
+      }
+    );
+    assert.equal(res.verdict, 'safari_view_controller');
+    assert.equal(res.clientContext.type, 'safari_view_controller');
+    assert.equal(res.clientContext.isEmbedded, true);
+    assert.equal(res.policy, 'prompt_open_external');
+    assert.equal(res.botAssessment.isLikelyBot, false);
+    assert.ok(['low', 'medium'].includes(res.clientContext.confidence));
+  });
+
+  it('detects Safari-UA-spoofed iOS WKWebView with zero JS bridges via HTTPS capabilities', () => {
+    const res = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent:
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1',
+        platform: 'iPhone',
+        vendor: 'Apple Computer, Inc.',
+        maxTouchPoints: 5,
+        devicePixelRatio: 3,
+        userAgentData: null,
+        hasChromeObject: false,
+        pluginsCount: 0,
+        pdfViewerEnabled: false,
+        pointerFine: false,
+        canHover: false,
+        webgl: { supported: true, vendor: 'Apple Inc.', renderer: 'Apple GPU' },
+        screen: { width: 440, height: 956, availWidth: 440, availHeight: 956 },
+        viewport: { innerWidth: 440, innerHeight: 894, outerWidth: 440, outerHeight: 894 },
+        webviewBridges: [],
+        isSecureContext: true,
+        capabilities: {
+          serviceWorker: false,
+          webShare: false,
+          digitalCredentials: false,
+          applePay: false,
+          webkitNamespace: false,
+          webkitMessageHandlerKeys: [],
+          caches: true,
+          pushManager: false,
+        },
+        referrer: '',
+        historyLength: 1,
+        hasOpener: false,
+      })
+    );
+    assert.equal(res.verdict, 'ios_wkwebview');
+    assert.equal(res.clientContext.type, 'ios_wkwebview');
+    assert.equal(res.clientContext.confidence, 'high');
+    assert.equal(res.clientContext.isEmbedded, true);
+    assert.equal(res.policy, 'prompt_open_external');
+  });
+
+  it('allows standard iOS 26/27 Mobile Safari fresh tab without false positives', () => {
+    const res = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent:
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1',
+        platform: 'iPhone',
+        vendor: 'Apple Computer, Inc.',
+        maxTouchPoints: 5,
+        devicePixelRatio: 3,
+        userAgentData: null,
+        hasChromeObject: false,
+        pluginsCount: 5,
+        pdfViewerEnabled: true,
+        pointerFine: false,
+        canHover: false,
+        webgl: { supported: true, vendor: 'Apple Inc.', renderer: 'Apple GPU' },
+        screen: { width: 440, height: 956, availWidth: 440, availHeight: 956 },
+        viewport: { innerWidth: 440, innerHeight: 778, outerWidth: 440, outerHeight: 894 },
+        webviewBridges: [],
+        isSecureContext: true,
+        capabilities: {
+          serviceWorker: true,
+          webShare: true,
+          digitalCredentials: true,
+          applePay: true,
+          webkitNamespace: false,
+          webkitMessageHandlerKeys: [],
+          caches: true,
+          pushManager: true,
+        },
+        viewportUnits: { svh: 778, lvh: 894, dvh: 778, chromeDelta: 116, safeAreaTop: 62, safeAreaBottom: 0 },
+        referrer: '',
+        historyLength: 1,
+        hasOpener: false,
+      })
+    );
+    assert.equal(res.verdict, 'standard_browser');
+    assert.equal(res.clientContext.isEmbedded, false);
+    assert.equal(res.policy, 'allow');
+  });
+
+  it('allows standard iOS 17 Mobile Safari navigated from Google without false positives', () => {
+    const res = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent:
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+        platform: 'iPhone',
+        vendor: 'Apple Computer, Inc.',
+        maxTouchPoints: 5,
+        devicePixelRatio: 3,
+        userAgentData: null,
+        hasChromeObject: false,
+        pluginsCount: 0,
+        pdfViewerEnabled: false,
+        pointerFine: false,
+        canHover: false,
+        webgl: { supported: true, vendor: 'Apple Inc.', renderer: 'Apple GPU' },
+        screen: { width: 393, height: 852, availWidth: 393, availHeight: 852 },
+        viewport: { innerWidth: 393, innerHeight: 659, outerWidth: 393, outerHeight: 659 },
+        referrer: 'https://www.google.com/',
+        historyLength: 2,
+        hasOpener: false,
+      })
+    );
+    assert.equal(res.verdict, 'standard_browser');
+    assert.equal(res.clientContext.isEmbedded, false);
+    assert.equal(res.policy, 'allow');
+  });
+
+  it('allows standard iPadOS Safari despite high viewportRatio without false positives', () => {
+    const res = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent:
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15',
+        platform: 'MacIntel',
+        vendor: 'Apple Computer, Inc.',
+        maxTouchPoints: 5,
+        devicePixelRatio: 2,
+        userAgentData: null,
+        hasChromeObject: false,
+        pluginsCount: 5,
+        pdfViewerEnabled: true,
+        pointerFine: false,
+        canHover: false,
+        webgl: { supported: true, vendor: 'Apple Inc.', renderer: 'Apple GPU' },
+        screen: { width: 1024, height: 1366, availWidth: 1024, availHeight: 1366 },
+        viewport: { innerWidth: 1024, innerHeight: 1280, outerWidth: 1024, outerHeight: 1366 },
+        isSecureContext: true,
+        capabilities: { serviceWorker: true, webShare: true },
+        referrer: '',
+        historyLength: 1,
+        hasOpener: false,
+      })
+    );
+    assert.equal(res.verdict, 'standard_browser');
+    assert.equal(res.clientContext.os, 'iPadOS');
+    assert.equal(res.clientContext.isEmbedded, false);
+  });
+
+  it('allows iOS Brave third-party browser (Brave/1) as standard_browser', () => {
+    const res = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent:
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Brave/1 Mobile/15E148 Safari/604.1',
+        platform: 'iPhone',
+        vendor: 'Apple Computer, Inc.',
+        maxTouchPoints: 5,
+        devicePixelRatio: 3,
+        userAgentData: null,
+        hasChromeObject: false,
+        pluginsCount: 0,
+        pdfViewerEnabled: false,
+        pointerFine: false,
+        canHover: false,
+        webgl: { supported: true, vendor: 'Apple Inc.', renderer: 'Apple GPU' },
+        screen: { width: 393, height: 852, availWidth: 393, availHeight: 852 },
+        viewport: { innerWidth: 393, innerHeight: 655, outerWidth: 393, outerHeight: 655 },
+        referrer: '',
+        historyLength: 1,
+      })
+    );
+    assert.equal(res.verdict, 'standard_browser');
+    assert.equal(res.clientContext.engine, 'Brave (iOS)');
+    assert.equal(res.clientContext.isEmbedded, false);
+  });
+
+  it('detects Threads (Barcelona), TikTok Lite (AppName/ultralite), and Meta IABMV/1 in-app browsers', () => {
+    const cases = [
+      {
+        hostApp: 'Threads',
+        ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_3_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/23D8133 Barcelona 425.0.0.26.58 Safari/604.1',
+      },
+      {
+        hostApp: 'TikTok',
+        ua: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 AppName/ultralite',
+      },
+      {
+        hostApp: 'Meta App',
+        ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/23D8133 IABMV/1 Safari/604.1',
+      },
+    ];
+
+    for (const tc of cases) {
+      const isAndroid = /Android/i.test(tc.ua);
+      const res = analyzeSnapshot(
+        makeNormalSnapshot({
+          userAgent: tc.ua,
+          platform: isAndroid ? 'Linux armv81' : 'iPhone',
+          maxTouchPoints: 5,
+          devicePixelRatio: 3,
+          userAgentData: null,
+          hasChromeObject: false,
+          pluginsCount: 0,
+          pdfViewerEnabled: false,
+          pointerFine: false,
+          canHover: false,
+          webgl: {
+            supported: true,
+            vendor: isAndroid ? 'ARM' : 'Apple Inc.',
+            renderer: isAndroid ? 'Mali-G715' : 'Apple GPU',
+          },
+        })
+      );
+      assert.equal(res.clientContext.type, 'in_app_browser');
+      assert.equal(res.clientContext.hostApp, tc.hostApp);
+      assert.equal(res.clientContext.isEmbedded, true);
+    }
+  });
+
+  it('detects Android WebView when ; wv) token is stripped via missing Chrome/webShare on HTTPS', () => {
+    const res = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.100 Mobile Safari/537.36',
+        platform: 'Linux armv81',
+        maxTouchPoints: 5,
+        devicePixelRatio: 2.625,
+        userAgentData: null,
+        hasChromeObject: false,
+        pluginsCount: 0,
+        pdfViewerEnabled: false,
+        pointerFine: false,
+        canHover: false,
+        isSecureContext: true,
+        capabilities: { webShare: false, serviceWorker: true },
+        webgl: { supported: true, vendor: 'ARM', renderer: 'Mali-G715' },
+        screen: { width: 412, height: 915, availWidth: 412, availHeight: 915 },
+        viewport: { innerWidth: 412, innerHeight: 820, outerWidth: 412, outerHeight: 820 },
+      })
+    );
+    assert.equal(res.verdict, 'android_webview');
+    assert.equal(res.clientContext.type, 'android_webview');
+    assert.equal(res.clientContext.isEmbedded, true);
+  });
+
+  it('detects Desktop WebViews (macOS WKWebView, Edge WebView2, Electron) without mislabeling as Android', () => {
+    const macWk = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent:
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
+        platform: 'MacIntel',
+        vendor: 'Apple Computer, Inc.',
+        userAgentData: null,
+        hasChromeObject: false,
+        pluginsCount: 0,
+        webviewBridges: ['webkit.messageHandlers'],
+        webgl: { supported: true, vendor: 'Apple Inc.', renderer: 'Apple GPU' },
+      })
+    );
+    assert.equal(macWk.verdict, 'desktop_webview');
+    assert.equal(macWk.clientContext.type, 'desktop_webview');
+    assert.equal(macWk.clientContext.hostApp, 'macOS WKWebView');
+    assert.equal(macWk.clientContext.isEmbedded, true);
+
+    const winWebView2 = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent:
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
+        platform: 'Win32',
+        webviewBridges: ['chrome.webview'],
+        webgl: { supported: true, vendor: 'Google Inc.', renderer: 'ANGLE (NVIDIA)' },
+      })
+    );
+    assert.equal(winWebView2.verdict, 'desktop_webview');
+    assert.equal(winWebView2.clientContext.hostApp, 'Edge WebView2');
+    assert.equal(winWebView2.clientContext.isEmbedded, true);
+
+    const electron = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent:
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) MyDesktopApp/1.0.0 Chrome/130.0.0.0 Electron/33.0.0 Safari/537.36',
+        platform: 'MacIntel',
+        webviewBridges: [],
+      })
+    );
+    assert.equal(electron.verdict, 'desktop_webview');
+    assert.equal(electron.clientContext.hostApp, 'Electron');
+    assert.equal(electron.clientContext.isEmbedded, true);
+  });
 });
 
 describe('ClientLens Server Integration', () => {

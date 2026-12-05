@@ -22,6 +22,7 @@ const VERDICT_TITLES = {
   ios_wkwebview: 'iOS WKWebView Detected',
   chrome_custom_tab: 'Android Chrome Custom Tab',
   safari_view_controller: 'Suspected iOS SFSafariViewController',
+  desktop_webview: 'Desktop In-App WebView Detected',
   cloud_bot: 'Automated / Cloud Browser Detected',
   hybrid_automated_webview: 'Automated Bot Spoofing WebView',
 };
@@ -206,10 +207,15 @@ function renderPolicyBar(report, snapshot) {
     });
 
     const isAndroid = /Android/i.test(snapshot.userAgent || '');
+    const isDesktopWebView = report.clientContext.type === 'desktop_webview';
     const guideBtn = createEl(
       'button',
       'btn btn-sm',
-      isAndroid ? 'Preview Android Intent URI' : 'Show Open-in-Safari Instructions'
+      isAndroid
+        ? 'Preview Android Intent URI'
+        : isDesktopWebView
+        ? 'Show Open-in-Browser Instructions'
+        : 'Show Open-in-Safari Instructions'
     );
     guideBtn.type = 'button';
     guideBtn.id = 'policy-escape-guide-btn';
@@ -219,6 +225,9 @@ function renderPolicyBar(report, snapshot) {
         const hostPath = window.location.host + window.location.pathname + window.location.search;
         const intentUri = `intent://${hostPath}#Intent;scheme=https;package=com.android.chrome;end`;
         noteEl.textContent = `Android Chrome Intent fallback: ${intentUri}`;
+      } else if (isDesktopWebView) {
+        noteEl.textContent =
+          'Desktop browser escape instructions: Use the host app\'s "Open in Browser" button or copy the link into Chrome, Safari, Edge, or Firefox for full cookies, extensions, and passkeys.';
       } else {
         noteEl.textContent =
           'iOS Safari escape instructions: Tap the Share or More (•••) icon in the host app toolbar and choose "Open in Safari" so passkeys and existing logins carry over.';
@@ -514,6 +523,7 @@ function setupExportAndSnippetButtons() {
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
+    a.dataset.clientlensInternal = 'true';
     a.href = url;
     a.download = `clientlens-report-${state.activeProfileId}.json`;
     document.body.appendChild(a);

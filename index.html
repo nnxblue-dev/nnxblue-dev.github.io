@@ -222,14 +222,14 @@
               <tr>
                 <td><strong>iOS WKWebView</strong></td>
                 <td><span class="badge badge-allow">High</span></td>
-                <td><code>AppleWebKit/</code> without <code>Safari/</code> (excluding PWAs via <code>navigator.standalone</code>), <code>webkit.messageHandlers</code></td>
+                <td><code>AppleWebKit/</code> without <code>Safari/</code> (excluding PWAs), <code>webkit.messageHandlers</code>, or missing HTTPS <code>serviceWorker</code>/<code>share</code>/<code>DigitalCredential</code> + <code>100lvh === 100svh</code></td>
                 <td>Optional custom app headers if controlled by host</td>
                 <td>Show "Open in Safari" prompt or pass deep-link fallback</td>
               </tr>
               <tr>
                 <td><strong>Branded In-App Browser</strong></td>
                 <td><span class="badge badge-allow">High</span></td>
-                <td>Host tokens (<code>Instagram</code>, <code>FBAN</code>/<code>FBAV</code>, <code>BytedanceWebview</code>, <code>MicroMessenger</code>, <code>Line/</code>)</td>
+                <td>Host tokens (<code>Instagram</code>, <code>FBAN</code>/<code>FBAV</code>, <code>Barcelona</code>, <code>BytedanceWebview</code>, <code>MicroMessenger</code>, <code>Line/</code>)</td>
                 <td>Same UA token + <code>X-Requested-With</code> on Android</td>
                 <td>Offer copy-link or system browser deep-link before login</td>
               </tr>
@@ -243,9 +243,16 @@
               <tr>
                 <td><strong>iOS SFSafariViewController</strong></td>
                 <td><span class="badge badge-neutral">Heuristic (Low–Med)</span></td>
-                <td>iOS Safari UA + fresh <code>history.length === 1</code> + empty referrer + constrained dual-bar viewport</td>
+                <td>iOS Safari UA + fresh history + empty referrer + constrained dual-bar viewport or iOS 26/27 Liquid Glass full-bleed floating toolbar (<code>ratio &ge; 0.90</code>, chrome &le; 72px)</td>
                 <td>No custom server header (intentionally identical to Safari)</td>
                 <td>Never hard-block; offer subtle secondary "Open in Safari" option</td>
+              </tr>
+              <tr>
+                <td><strong>Desktop In-App WebView</strong></td>
+                <td><span class="badge badge-allow">High</span></td>
+                <td><code>Electron/</code> UA, <code>chrome.webview</code> (WebView2), <code>Tauri</code>, <code>CEF</code>, <code>QtWebEngine</code>, macOS <code>webkit.messageHandlers</code>, or IDE/extension ancestor origin</td>
+                <td>Custom desktop app User-Agent or origin</td>
+                <td>Offer "Open in Browser" or copy-link escape for external OAuth</td>
               </tr>
             </tbody>
           </table>

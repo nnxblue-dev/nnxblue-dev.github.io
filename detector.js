@@ -36,12 +36,19 @@ const WEBVIEW_BRIDGES = [
   { name: 'WeixinJSBridge', check: (w) => Boolean(w.WeixinJSBridge) },
   { name: 'TelegramWebviewProxy', check: (w) => Boolean(w.TelegramWebviewProxy) },
   { name: 'Telegram.WebApp', check: (w) => Boolean(w.Telegram && w.Telegram.WebApp && w.Telegram.WebApp.initData !== undefined) },
+  { name: 'Telegram', check: (w) => Boolean(w.Telegram && (w.Telegram.WebviewProxy || w.Telegram.WebView)) },
+  { name: 'chrome.webview', check: (w) => Boolean(w.chrome && w.chrome.webview) },
+  { name: 'Electron', check: (w) => Boolean(w.process?.versions?.electron || w.electron || w.electronAPI) },
+  { name: 'Tauri', check: (w) => Boolean(w.__TAURI__ || w.__TAURI_INTERNALS__) },
+  { name: 'CEF', check: (w) => typeof w.cefQuery === 'function' },
+  { name: 'QtWebEngine', check: (w) => Boolean(w.qt && w.qt.webChannelTransport) },
 ];
 
 const BRANDED_IN_APP_RULES = [
   { app: 'Instagram', pattern: /\bInstagram\b/i },
   { app: 'Facebook', pattern: /\b(FBAN|FBAV|FB_IAB|FBIOS|FB4A)\b/i },
-  { app: 'TikTok', pattern: /\b(BytedanceWebview|TikTok|musical_ly|trill)\b/i },
+  { app: 'Threads', pattern: /\bBarcelona\b/i },
+  { app: 'TikTok', pattern: /\b(BytedanceWebview|TikTok|musical_ly|trill|AppName\/ultralite)\b/i },
   { app: 'WeChat', pattern: /\bMicroMessenger\b/i, bridge: 'WeixinJSBridge' },
   { app: 'LINE', pattern: /\bLine\/[\d.]+/i },
   { app: 'LinkedIn', pattern: /\bLinkedInApp\b/i },
@@ -49,13 +56,18 @@ const BRANDED_IN_APP_RULES = [
   { app: 'Twitter / X', pattern: /\b(TwitterAndroid|Twitter for iPhone|Twitter)\b/i },
   { app: 'Pinterest', pattern: /\bPinterest\b/i },
   { app: 'Google Search App', pattern: /\bGSA\/[\d.]+/i },
-  { app: 'Telegram', pattern: /\bTelegram\b/i, bridge: 'TelegramWebviewProxy' },
+  { app: 'Telegram', pattern: /\bTelegram\b/i, bridges: ['TelegramWebviewProxy', 'Telegram.WebApp', 'Telegram'] },
   { app: 'Slack', pattern: /\bSlack\b/i },
   { app: 'Discord', pattern: /\bDiscord\b/i },
   { app: 'Reddit', pattern: /\bReddit\b/i },
   { app: 'KakaoTalk', pattern: /\bKAKAOTALK\b/i },
   { app: 'WhatsApp', pattern: /\bWhatsApp\b/i },
   { app: 'Naver', pattern: /NAVER\(inapp/i },
+  { app: 'Weibo', pattern: /\bWeibo\b/i },
+  { app: 'DingTalk', pattern: /\bDingTalk\b/i },
+  { app: 'Lark / Feishu', pattern: /\b(Lark|Feishu)\/[\d.]+/i },
+  { app: 'Alipay', pattern: /\bAlipayClient\b/i },
+  { app: 'Meta App', pattern: /\bIABMV\/\d+/i },
 ];
 
 const NON_UTC_REGIONAL_LANGS =
@@ -103,6 +115,11 @@ export async function collectClientSnapshot() {
       displayModeStandalone: false,
       iosStandalone: false,
       webviewBridges: [],
+      isSecureContext: false,
+      isInIframe: false,
+      ancestorOrigins: [],
+      capabilities: null,
+      viewportUnits: null,
       referrer: '',
       historyLength: 0,
       hasOpener: false,
@@ -334,6 +351,86 @@ export async function collectClientSnapshot() {
     };
   }, { localStorage: false, sessionStorage: false, cookiesEnabled: false });
 
+  const isSecureContext = safeProbe(() => Boolean(window.isSecureContext), false);
+  const isInIframe = safeProbe(() => window.self !== window.top, false);
+  const ancestorOrigins = safeProbe(
+    () => Array.from(window.location?.ancestorOrigins || []).map(String),
+    []
+  );
+
+  const capabilities = {
+    serviceWorker: safeProbe(() => 'serviceWorker' in navigator && Boolean(navigator.serviceWorker), false),
+    webShare: safeProbe(() => typeof navigator.share === 'function', false),
+    digitalCredentials: safeProbe(() => typeof window.DigitalCredential !== 'undefined', false),
+    applePay: safeProbe(() => typeof window.ApplePaySession !== 'undefined', false),
+    webkitNamespace: safeProbe(() => typeof window.webkit !== 'undefined', false),
+    webkitMessageHandlerKeys: safeProbe(() => {
+      const mh = window.webkit?.messageHandlers;
+      return mh && typeof mh === 'object' ? Object.keys(mh) : [];
+    }, []),
+    caches: safeProbe(() => typeof window.caches !== 'undefined', false),
+    pushManager: safeProbe(() => typeof window.PushManager !== 'undefined', false),
+  };
+
+  const viewportUnits = safeProbe(() => {
+    if (typeof document === 'undefined' || typeof window.getComputedStyle !== 'function') {
+      return null;
+    }
+    const host = document.body || document.documentElement;
+    if (!host) return null;
+    const supportsCss = typeof CSS !== 'undefined' && typeof CSS.supports === 'function';
+    const supportsSvhLvh =
+      supportsCss && CSS.supports('height', '100svh') && CSS.supports('height', '100lvh');
+    const supportsDvh = supportsCss && CSS.supports('height', '100dvh');
+
+    const probe = document.createElement('div');
+    probe.style.cssText =
+      'position:fixed;top:0;left:-9999px;width:0;height:0;visibility:hidden;pointer-events:none;' +
+      'margin-top:env(safe-area-inset-top, 0px);margin-bottom:env(safe-area-inset-bottom, 0px);';
+
+    host.appendChild(probe);
+    try {
+      const style = window.getComputedStyle(probe);
+      const parsePx = (val) => {
+        const n = parseFloat(val);
+        return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+      };
+      const safeAreaTop = parsePx(style.marginTop);
+      const safeAreaBottom = parsePx(style.marginBottom);
+
+      let svh = null;
+      let lvh = null;
+      let dvh = null;
+
+      if (supportsSvhLvh) {
+        probe.style.height = '100svh';
+        svh = Math.round(probe.getBoundingClientRect().height * 100) / 100;
+        probe.style.height = '100lvh';
+        lvh = Math.round(probe.getBoundingClientRect().height * 100) / 100;
+      }
+      if (supportsDvh) {
+        probe.style.height = '100dvh';
+        dvh = Math.round(probe.getBoundingClientRect().height * 100) / 100;
+      }
+
+      const chromeDelta =
+        svh !== null && lvh !== null ? Math.max(0, Math.round((lvh - svh) * 100) / 100) : null;
+
+      return {
+        svh,
+        lvh,
+        dvh,
+        chromeDelta,
+        safeAreaTop,
+        safeAreaBottom,
+      };
+    } finally {
+      if (probe.parentNode) {
+        probe.parentNode.removeChild(probe);
+      }
+    }
+  }, null);
+
   return {
     userAgent,
     platform,
@@ -361,6 +458,11 @@ export async function collectClientSnapshot() {
     displayModeStandalone,
     iosStandalone,
     webviewBridges,
+    isSecureContext,
+    isInIframe,
+    ancestorOrigins,
+    capabilities,
+    viewportUnits,
     referrer,
     historyLength,
     hasOpener,
@@ -433,6 +535,9 @@ export function createBehaviorTracker(onUpdate) {
   }
 
   function onClick(e) {
+    if (e.target && e.target.dataset && e.target.dataset.clientlensInternal === 'true') {
+      return;
+    }
     if (e.isTrusted === false) {
       stats.untrustedEvents += 1;
     } else if (e.clientX === 0 && e.clientY === 0 && e.detail > 0) {
@@ -496,6 +601,8 @@ function parseFriendlyEnvironment(ua = '', platform = '', maxTouchPoints = 0) {
 
   let engine = 'Unknown Browser';
   if (/HeadlessChrome/i.test(ua)) engine = 'Headless Chrome';
+  else if (/Electron\//i.test(ua)) engine = 'Electron';
+  else if (/Brave\//i.test(ua)) engine = /iPhone|iPad|iPod/i.test(ua) ? 'Brave (iOS)' : 'Brave';
   else if (/Edg\/|EdgiOS\/|EdgA\//i.test(ua)) engine = 'Microsoft Edge';
   else if (/OPR\/|OPiOS\//i.test(ua)) engine = 'Opera';
   else if (/SamsungBrowser\//i.test(ua)) engine = 'Samsung Internet';
@@ -1168,7 +1275,10 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
 
   // 2A. Branded In-App Browsers
   const matchedBrand = BRANDED_IN_APP_RULES.find(
-    (rule) => rule.pattern.test(ua) || (rule.bridge && bridges.includes(rule.bridge))
+    (rule) =>
+      rule.pattern.test(ua) ||
+      (rule.bridge && bridges.includes(rule.bridge)) ||
+      (Array.isArray(rule.bridges) && rule.bridges.some((b) => bridges.includes(b)))
   );
 
   // 2B. Android WebView signals
@@ -1179,19 +1289,42 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
     xRequestedWith !== 'com.android.browser' &&
     /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(xRequestedWith);
 
+  const caps = s.capabilities || {};
+  const vu = s.viewportUnits || {};
+  const isSecureContext = s.isSecureContext === true;
+
   const hasAndroidWvToken = isAndroid && /; wv\)/i.test(ua);
   const hasAndroidLegacyWebView = isAndroid && /Version\/\d+\.\d+/i.test(ua) && /Chrome\/\d+/i.test(ua);
   const androidBridge = bridges.find((b) =>
     ['ReactNativeWebView', 'flutter_inappwebview', 'Android', 'AndroidInterface', 'Capacitor', 'cordova'].includes(b)
   );
+  const androidCapabilityWebView =
+    isAndroid &&
+    /Chrome\//i.test(ua) &&
+    !/SamsungBrowser|OPR\/|EdgA\/|Firefox/i.test(ua) &&
+    isSecureContext &&
+    s.hasChromeObject === false &&
+    caps.webShare === false;
 
   // 2C. PWA standalone guard
   const isPwaStandalone = s.iosStandalone === true || s.displayModeStandalone === true;
 
   // 2D. iOS WKWebView signals
-  const iosThirdPartyBrowser = /CriOS\/|FxiOS\/|EdgiOS\/|OPiOS\/|DuckDuckGo\/|OPT\/|Focus\//i.test(ua);
+  const isIphone = /iPhone|iPod/i.test(ua);
+  const isPortrait =
+    screen.height > 0 &&
+    screen.width > 0 &&
+    screen.height > screen.width &&
+    (viewport.innerHeight === 0 || viewport.innerHeight >= viewport.innerWidth);
+  const safariVerMatch = /Version\/(\d+)/i.exec(ua);
+  const safariMajor = safariVerMatch ? Number(safariVerMatch[1]) : 0;
+  const screenChromeHeight =
+    screen.height > 0 && viewport.innerHeight > 0 ? screen.height - viewport.innerHeight : null;
+
+  const iosThirdPartyBrowser = /CriOS\/|FxiOS\/|EdgiOS\/|OPiOS\/|DuckDuckGo\/|OPT\/|Focus\/|Brave\//i.test(ua);
   const hasAppleWebKitOnly =
     isIos && /AppleWebKit\//i.test(ua) && !/Safari\//i.test(ua) && !iosThirdPartyBrowser;
+  const hasWkWebViewUaToken = isIos && /\bWKWebView\/\d+/i.test(ua);
   const iosBridge = bridges.find((b) =>
     ['webkit.messageHandlers', 'ReactNativeWebView', 'flutter_inappwebview', 'Capacitor', 'cordova'].includes(b)
   );
@@ -1202,9 +1335,59 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
   const viewportRatio =
     screen.height > 0 && viewport.innerHeight > 0 ? viewport.innerHeight / screen.height : 1;
 
-  // 2F. SFSafariViewController heuristic signals
+  // Portrait iPhone geometry clues (strictly scoped away from iPad and desktop)
+  const hasMinimalChromeFullBleed =
+    isIphone &&
+    isPortrait &&
+    !isPwaStandalone &&
+    !s.isFullscreen &&
+    screen.height >= 600 &&
+    viewport.innerHeight > 0 &&
+    (viewportRatio >= 0.90 || (screenChromeHeight !== null && screenChromeHeight >= 0 && screenChromeHeight <= 72));
+
+  const hasNoCollapsibleChrome =
+    isIphone &&
+    isPortrait &&
+    !isPwaStandalone &&
+    !s.isFullscreen &&
+    typeof vu.svh === 'number' &&
+    typeof vu.lvh === 'number' &&
+    vu.svh > 0 &&
+    vu.lvh > 0 &&
+    Math.abs(vu.lvh - vu.svh) <= 2;
+
+  // Secure-context WebKit capability clues
+  const iosMissingServiceWorker = isIos && isSecureContext && caps.serviceWorker === false;
+  const iosMissingWebShare = isIos && isSecureContext && caps.webShare === false;
+  const iosMissingDigitalCredentials =
+    isIos && isSecureContext && safariMajor >= 26 && caps.digitalCredentials === false;
+
+  const hasIosWkCapabilityProof =
+    isIos &&
+    !iosThirdPartyBrowser &&
+    !isPwaStandalone &&
+    iosMissingServiceWorker &&
+    (iosMissingWebShare ||
+      iosMissingDigitalCredentials ||
+      hasNoCollapsibleChrome ||
+      hasMinimalChromeFullBleed);
+
+  // 2F. SFSafariViewController & Desktop WebView signals
   const isIosStandardSafariUa =
     isIos && /Safari\//i.test(ua) && !iosThirdPartyBrowser && !isPwaStandalone && !hasAppleWebKitOnly;
+
+  const isElectronUa = /\bElectron\/[\d.]+/i.test(ua);
+  const desktopBridge = bridges.find((b) =>
+    ['chrome.webview', 'Electron', 'Tauri', 'CEF', 'QtWebEngine', 'webkit.messageHandlers'].includes(b)
+  );
+  const embeddedIframeAncestor =
+    s.isInIframe === true && Array.isArray(s.ancestorOrigins)
+      ? s.ancestorOrigins.find((o) =>
+          /^(vscode-webview|chrome-extension|moz-extension|safari-web-extension|tauri|capacitor|app):/i.test(
+            String(o)
+          )
+        ) || null
+      : null;
 
   if (matchedBrand) {
     clientType = 'in_app_browser';
@@ -1221,7 +1404,13 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
       observed: `${matchedBrand.app} (${ua.slice(0, 75)})`,
       detail: `Page is running inside ${matchedBrand.app}'s embedded in-app browser container.`,
     });
-  } else if (hasAndroidWvToken || validAndroidPkgHeader || hasAndroidLegacyWebView || (isAndroid && androidBridge)) {
+  } else if (
+    hasAndroidWvToken ||
+    validAndroidPkgHeader ||
+    hasAndroidLegacyWebView ||
+    (isAndroid && androidBridge) ||
+    androidCapabilityWebView
+  ) {
     clientType = 'android_webview';
     isEmbedded = true;
     confidence = 'high';
@@ -1237,10 +1426,12 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
         hasAndroidWvToken ? 'UA "; wv)"' : '',
         validAndroidPkgHeader ? `X-Requested-With: ${xRequestedWith}` : '',
         androidBridge ? `bridge: ${androidBridge}` : '',
+        androidCapabilityWebView ? 'no window.chrome & navigator.share unavailable on HTTPS' : '',
       ]
         .filter(Boolean)
         .join(' | '),
-      detail: 'Deterministic Android WebView marker detected via User-Agent, header, or JS bridge.',
+      detail:
+        'Android WebView marker detected via User-Agent, header, JS bridge, or missing Chrome/Web Share capability.',
     });
   } else if (isPwaStandalone) {
     clientType = 'pwa_standalone';
@@ -1257,12 +1448,20 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
       observed: s.iosStandalone ? 'navigator.standalone=true' : 'display-mode: standalone',
       detail: 'Recognized as a user-installed Home Screen PWA rather than a host app WKWebView.',
     });
-  } else if (hasAppleWebKitOnly || (isIos && iosBridge)) {
+  } else if (
+    hasAppleWebKitOnly ||
+    hasWkWebViewUaToken ||
+    (isIos && iosBridge) ||
+    hasIosWkCapabilityProof
+  ) {
     clientType = 'ios_wkwebview';
     isEmbedded = true;
     confidence = 'high';
     hostApp = iosBridge || 'iOS Host App';
-    clientLabel = `iOS WKWebView (${hostApp})`;
+    clientLabel =
+      !hasAppleWebKitOnly && !hasWkWebViewUaToken && !iosBridge && hasIosWkCapabilityProof
+        ? 'iOS WKWebView (Safari-UA Spoofed)'
+        : `iOS WKWebView (${hostApp})`;
     signals.push({
       id: 'ios_wkwebview_detection',
       category: 'webview',
@@ -1271,11 +1470,20 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
       weight: 0,
       observed: [
         hasAppleWebKitOnly ? 'AppleWebKit without Safari/ token' : '',
+        hasWkWebViewUaToken ? 'WKWebView/ UA token' : '',
         iosBridge ? `bridge: ${iosBridge}` : '',
+        iosMissingServiceWorker ? 'navigator.serviceWorker unavailable on HTTPS' : '',
+        iosMissingWebShare ? 'navigator.share unavailable on HTTPS' : '',
+        iosMissingDigitalCredentials ? `DigitalCredential unavailable on Safari ${safariMajor}+` : '',
+        hasNoCollapsibleChrome ? 'fixed viewport (100lvh === 100svh)' : '',
+        hasMinimalChromeFullBleed
+          ? `full-bleed non-standalone viewport (ratio=${viewportRatio.toFixed(2)})`
+          : '',
       ]
         .filter(Boolean)
         .join(' | '),
-      detail: 'iOS embedded WKWebView detected (AppleWebKit missing Safari token and/or native messageHandlers bridge).',
+      detail:
+        'iOS embedded WKWebView detected via UA tokens, native JS bridge, or missing Safari-only WebKit APIs on HTTPS.',
     });
   } else if (isAndroid && /Chrome\//i.test(ua) && androidAppReferrerMatch) {
     clientType = 'chrome_custom_tab';
@@ -1316,11 +1524,17 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
       detail: 'Single-entry history and constrained chrome without X-Requested-With suggests Chrome Custom Tab.',
     });
   } else if (isIosStandardSafariUa) {
+    const constrainedViewport =
+      screen.height > 0 && viewport.innerHeight > 0 && viewportRatio <= 0.81;
     let svcClues = 0;
     const clueNotes = [];
-    if ((s.historyLength ?? 0) === 1) {
-      svcClues += 1;
+    const histLen = s.historyLength ?? 0;
+    if (histLen === 1) {
+      svcClues += 2;
       clueNotes.push('history=1');
+    } else if (histLen === 2) {
+      svcClues += 1;
+      clueNotes.push('history=2');
     }
     if (!referrer) {
       svcClues += 1;
@@ -1330,21 +1544,52 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
       svcClues += 1;
       clueNotes.push('no opener');
     }
-    if (screen.height > 0 && viewport.innerHeight > 0 && viewportRatio <= 0.82) {
+    if (constrainedViewport) {
       svcClues += 2;
-      clueNotes.push(`viewportRatio=${viewportRatio.toFixed(2)}`);
+      clueNotes.push(`constrained viewportRatio=${viewportRatio.toFixed(2)}`);
+    } else if (hasMinimalChromeFullBleed) {
+      svcClues += 3;
+      clueNotes.push(
+        `full-bleed non-standalone viewport (ratio=${viewportRatio.toFixed(2)}, chrome=${screenChromeHeight}px)`
+      );
+    }
+    if (hasNoCollapsibleChrome) {
+      svcClues += 2;
+      clueNotes.push('fixed viewport (100lvh === 100svh)');
+    }
+    if (iosMissingWebShare) {
+      svcClues += 2;
+      clueNotes.push('navigator.share unavailable on HTTPS');
+    }
+    if (iosMissingDigitalCredentials) {
+      svcClues += 1;
+      clueNotes.push(`DigitalCredential unavailable on Safari ${safariMajor}+`);
     }
     if (s.navigationType === 'navigate' || !s.navigationType || s.navigationType === 'unknown') {
       svcClues += 1;
       clueNotes.push(`nav=${s.navigationType || 'navigate'}`);
     }
 
-    if (svcClues >= 5 && screen.height > 0 && viewport.innerHeight > 0 && viewportRatio <= 0.82) {
+    const hasStrongViewportOrApiClue =
+      constrainedViewport ||
+      hasMinimalChromeFullBleed ||
+      hasNoCollapsibleChrome ||
+      iosMissingWebShare;
+    const triggersSvc =
+      hasStrongViewportOrApiClue &&
+      (svcClues >= 6 || (hasMinimalChromeFullBleed && (hasNoCollapsibleChrome || iosMissingWebShare)));
+
+    if (triggersSvc) {
       clientType = 'safari_view_controller';
       isEmbedded = true;
-      confidence = svcClues >= 6 ? 'medium' : 'low';
+      confidence =
+        svcClues >= 7 || (hasMinimalChromeFullBleed && (hasNoCollapsibleChrome || iosMissingWebShare))
+          ? 'medium'
+          : 'low';
       hostApp = 'iOS App (Heuristic)';
-      clientLabel = 'Suspected iOS SFSafariViewController';
+      clientLabel = hasMinimalChromeFullBleed
+        ? 'Suspected iOS In-App Browser (SFSafariVC)'
+        : 'Suspected iOS SFSafariViewController';
       signals.push({
         id: 'safari_view_controller',
         category: 'custom_tab_svc',
@@ -1353,7 +1598,7 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
         weight: 0,
         observed: clueNotes.join(', '),
         detail:
-          'Apple isolates SFSafariViewController intentionally for privacy; heuristic match based on fresh history, empty referrer, and constrained dual-bar viewport.',
+          'Apple isolates SFSafariViewController intentionally for privacy; heuristic match based on fresh history, empty referrer, and constrained dual-bar or iOS 26/27 Liquid Glass full-bleed floating-toolbar viewport proportions.',
       });
     } else {
       signals.push({
@@ -1362,12 +1607,41 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
         name: 'iOS SFSafariViewController (Heuristic)',
         status: 'normal',
         weight: 0,
-        observed: `Standard iOS Safari (ratio=${viewportRatio.toFixed(2)})`,
+        observed: `Standard iOS Safari (ratio=${viewportRatio.toFixed(2)}, chrome=${screenChromeHeight !== null ? `${screenChromeHeight}px` : 'n/a'})`,
         detail: 'iOS Safari session shows normal navigation or full browser viewport proportions.',
       });
     }
+  } else if (!isIos && !isAndroid && (isElectronUa || desktopBridge || embeddedIframeAncestor)) {
+    let desktopHost = 'Desktop Host App';
+    if (desktopBridge === 'webkit.messageHandlers') desktopHost = 'macOS WKWebView';
+    else if (desktopBridge === 'chrome.webview') desktopHost = 'Edge WebView2';
+    else if (desktopBridge === 'Electron' || isElectronUa) desktopHost = 'Electron';
+    else if (desktopBridge) desktopHost = desktopBridge;
+    else if (embeddedIframeAncestor) desktopHost = String(embeddedIframeAncestor).replace(/:.*/, '');
+
+    clientType = 'desktop_webview';
+    isEmbedded = true;
+    confidence = 'high';
+    hostApp = desktopHost;
+    clientLabel = `Desktop WebView (${desktopHost})`;
+    signals.push({
+      id: 'desktop_webview_detection',
+      category: 'webview',
+      name: 'Desktop WebView Container',
+      status: 'triggered',
+      weight: 0,
+      observed: [
+        isElectronUa ? 'Electron UA token' : '',
+        desktopBridge ? `bridge: ${desktopBridge}` : '',
+        embeddedIframeAncestor ? `ancestorOrigin: ${embeddedIframeAncestor}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | '),
+      detail:
+        'Desktop application embedded WebView detected via UA token, native JS bridge, or extension/IDE ancestor origin.',
+    });
   } else if (bridges.length > 0) {
-    clientType = isIos ? 'ios_wkwebview' : 'android_webview';
+    clientType = isIos ? 'ios_wkwebview' : isAndroid ? 'android_webview' : 'desktop_webview';
     isEmbedded = true;
     confidence = 'high';
     hostApp = bridges[0];
@@ -1380,6 +1654,40 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
       weight: 0,
       observed: bridges.join(', '),
       detail: 'Native host application bridge injected onto window object.',
+    });
+  }
+
+  if (s.capabilities || s.viewportUnits) {
+    const capStatus =
+      hasIosWkCapabilityProof || androidCapabilityWebView
+        ? 'triggered'
+        : !isPwaStandalone && (iosMissingWebShare || hasNoCollapsibleChrome || hasMinimalChromeFullBleed)
+        ? 'suspicious'
+        : 'normal';
+    const capParts = [];
+    if (s.capabilities) {
+      capParts.push(`sw=${caps.serviceWorker ?? 'n/a'}`);
+      capParts.push(`share=${caps.webShare ?? 'n/a'}`);
+      capParts.push(`dc=${caps.digitalCredentials ?? 'n/a'}`);
+      capParts.push(`webkit=${caps.webkitNamespace ?? 'n/a'}`);
+    }
+    if (s.viewportUnits && typeof vu.svh === 'number' && typeof vu.lvh === 'number') {
+      capParts.push(`svh=${vu.svh}`);
+      capParts.push(`lvh=${vu.lvh}`);
+      capParts.push(`delta=${vu.chromeDelta ?? Math.max(0, vu.lvh - vu.svh)}`);
+    }
+    if (screenChromeHeight !== null) {
+      capParts.push(`chrome=${screenChromeHeight}px`);
+    }
+    signals.push({
+      id: 'container_capabilities',
+      category: 'webview',
+      name: 'Container APIs & Viewport Units',
+      status: capStatus,
+      weight: 0,
+      observed: capParts.join(', ') || 'No capability probes',
+      detail:
+        'Inspects WebKit/Chromium container capabilities (serviceWorker, navigator.share, DigitalCredential) and CSS 100svh/100lvh chrome delta.',
     });
   }
 
@@ -1450,7 +1758,7 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
 }
 
 /**
- * 8 Realistic Raw Simulation Profiles
+ * 10 Realistic Raw Simulation Profiles
  */
 export const SIMULATION_PROFILES = [
   {
@@ -1970,6 +2278,158 @@ export const SIMULATION_PROFILES = [
       untrustedEvents: 1,
       zeroCoordClicks: 0,
       scrollEvents: 0,
+      hasFocus: true,
+    },
+  },
+  {
+    id: 'ios_modern_iab',
+    label: 'iOS 26/27 Full-Bleed In-App Browser',
+    description: 'Modern iPhone (440x956) inside an app SFSafariViewController with Liquid Glass floating toolbar and Safari UA.',
+    snapshot: {
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone',
+      vendor: 'Apple Computer, Inc.',
+      languages: ['en-US'],
+      hardwareConcurrency: 4,
+      deviceMemory: null,
+      maxTouchPoints: 5,
+      devicePixelRatio: 3,
+      userAgentData: null,
+      webdriver: false,
+      webdriverOwnProperty: false,
+      automationGlobals: [],
+      tamperedApis: [],
+      hasChromeObject: false,
+      pluginsCount: 5,
+      pdfViewerEnabled: true,
+      notificationPermissionMismatch: false,
+      webgl: {
+        supported: true,
+        vendor: 'Apple Inc.',
+        renderer: 'Apple GPU',
+      },
+      screen: { width: 440, height: 956, availWidth: 440, availHeight: 956 },
+      viewport: { innerWidth: 440, innerHeight: 894, outerWidth: 440, outerHeight: 894 },
+      isFullscreen: false,
+      pointerFine: false,
+      canHover: false,
+      displayModeStandalone: false,
+      iosStandalone: false,
+      webviewBridges: [],
+      isSecureContext: true,
+      isInIframe: false,
+      ancestorOrigins: [],
+      capabilities: {
+        serviceWorker: true,
+        webShare: true,
+        digitalCredentials: true,
+        applePay: true,
+        webkitNamespace: false,
+        webkitMessageHandlerKeys: [],
+        caches: true,
+        pushManager: true,
+      },
+      viewportUnits: {
+        svh: 894,
+        lvh: 894,
+        dvh: 894,
+        chromeDelta: 0,
+        safeAreaTop: 62,
+        safeAreaBottom: 0,
+      },
+      referrer: '',
+      historyLength: 2,
+      hasOpener: false,
+      navigationType: 'navigate',
+      timeZone: 'Asia/Singapore',
+      timezoneOffset: -480,
+      speechVoicesCount: 0,
+      storageAvailable: { localStorage: true, sessionStorage: true, cookiesEnabled: true },
+    },
+    serverSignals: null,
+    behaviorStats: {
+      pointerMoves: 16,
+      organicCurvature: true,
+      untrustedEvents: 0,
+      zeroCoordClicks: 0,
+      scrollEvents: 12,
+      hasFocus: true,
+    },
+  },
+  {
+    id: 'ios_spoofed_wkwebview',
+    label: 'iOS WKWebView (Safari UA)',
+    description: 'Host app WKWebView spoofing Safari/604.1 UA with no messageHandlers bridge, caught via missing HTTPS WebKit APIs.',
+    snapshot: {
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone',
+      vendor: 'Apple Computer, Inc.',
+      languages: ['en-US'],
+      hardwareConcurrency: 6,
+      deviceMemory: null,
+      maxTouchPoints: 5,
+      devicePixelRatio: 3,
+      userAgentData: null,
+      webdriver: false,
+      webdriverOwnProperty: false,
+      automationGlobals: [],
+      tamperedApis: [],
+      hasChromeObject: false,
+      pluginsCount: 0,
+      pdfViewerEnabled: false,
+      notificationPermissionMismatch: false,
+      webgl: {
+        supported: true,
+        vendor: 'Apple Inc.',
+        renderer: 'Apple GPU',
+      },
+      screen: { width: 440, height: 956, availWidth: 440, availHeight: 956 },
+      viewport: { innerWidth: 440, innerHeight: 894, outerWidth: 440, outerHeight: 894 },
+      isFullscreen: false,
+      pointerFine: false,
+      canHover: false,
+      displayModeStandalone: false,
+      iosStandalone: false,
+      webviewBridges: [],
+      isSecureContext: true,
+      isInIframe: false,
+      ancestorOrigins: [],
+      capabilities: {
+        serviceWorker: false,
+        webShare: false,
+        digitalCredentials: false,
+        applePay: false,
+        webkitNamespace: false,
+        webkitMessageHandlerKeys: [],
+        caches: true,
+        pushManager: false,
+      },
+      viewportUnits: {
+        svh: 894,
+        lvh: 894,
+        dvh: 894,
+        chromeDelta: 0,
+        safeAreaTop: 62,
+        safeAreaBottom: 0,
+      },
+      referrer: '',
+      historyLength: 1,
+      hasOpener: false,
+      navigationType: 'navigate',
+      timeZone: 'America/Los_Angeles',
+      timezoneOffset: 480,
+      speechVoicesCount: 0,
+      storageAvailable: { localStorage: true, sessionStorage: true, cookiesEnabled: true },
+    },
+    serverSignals: null,
+    behaviorStats: {
+      pointerMoves: 8,
+      organicCurvature: true,
+      untrustedEvents: 0,
+      zeroCoordClicks: 0,
+      scrollEvents: 2,
       hasFocus: true,
     },
   },
