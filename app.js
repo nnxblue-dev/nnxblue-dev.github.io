@@ -24,7 +24,7 @@ const VERDICT_TITLES = {
   safari_view_controller: 'Suspected iOS SFSafariViewController',
   desktop_webview: 'Desktop In-App WebView Detected',
   cloud_bot: 'Automated / Cloud Browser Detected',
-  hybrid_automated_webview: 'Automated Bot Spoofing WebView',
+  hybrid_automated_webview: 'Automated Agent / Bot in WebView',
 };
 
 const POLICY_LABELS = {
@@ -426,10 +426,26 @@ function renderAll() {
     snapshot.webgl?.renderer || (snapshot.webgl?.supported ? 'WebGL Enabled' : 'Unavailable');
 
   if (behaviorStats) {
-    if (behaviorStats.untrustedEvents > 0 || behaviorStats.zeroCoordClicks > 0) {
+    if (
+      (behaviorStats.untrustedEvents || 0) > 0 ||
+      (behaviorStats.syntheticInputs || 0) > 0 ||
+      (behaviorStats.zeroCoordClicks || 0) > 0
+    ) {
       getEl('kv-behavior').textContent = 'Synthetic events';
+    } else if (
+      (behaviorStats.orphanClicks || 0) > 0 ||
+      (behaviorStats.exactCenterClicks || 0) >= 2 ||
+      (behaviorStats.zeroHoldTouchClicks || 0) >= 2 ||
+      (behaviorStats.rapidMultiTargetClicks || 0) > 0 ||
+      (behaviorStats.teleportedMouseClicks || 0) >= 2 ||
+      (behaviorStats.linearMousePaths || 0) > 0 ||
+      (behaviorStats.programmaticScrolls || 0) >= 2
+    ) {
+      getEl('kv-behavior').textContent = 'Robotic interaction';
     } else if (behaviorStats.organicCurvature) {
       getEl('kv-behavior').textContent = `Organic (${behaviorStats.pointerMoves} moves)`;
+    } else if ((behaviorStats.trustedClicks || 0) > 0) {
+      getEl('kv-behavior').textContent = `${behaviorStats.trustedClicks} clicks · ${behaviorStats.pointerMoves} moves`;
     } else {
       getEl('kv-behavior').textContent = `${behaviorStats.pointerMoves} moves`;
     }

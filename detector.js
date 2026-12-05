@@ -485,6 +485,17 @@ export function createBehaviorTracker(onUpdate) {
     zeroCoordClicks: 0,
     scrollEvents: 0,
     hasFocus: typeof document !== 'undefined' ? safeProbe(() => document.hasFocus(), true) : true,
+    trustedClicks: 0,
+    orphanClicks: 0,
+    exactCenterClicks: 0,
+    zeroHoldClicks: 0,
+    zeroHoldTouchClicks: 0,
+    rapidMultiTargetClicks: 0,
+    teleportedMouseClicks: 0,
+    linearMousePaths: 0,
+    programmaticScrolls: 0,
+    syntheticInputs: 0,
+    lastPointerType: '',
   };
 
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -494,8 +505,32 @@ export function createBehaviorTracker(onUpdate) {
     };
   }
 
+  const nowTs = () =>
+    typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+  const initTs = nowTs();
+  const isTouchCapable = safeProbe(() => (navigator.maxTouchPoints || 0) > 0, false);
+
   const samples = [];
+  const activePointers = new Map();
+  const activeTouches = new Map();
+  const mouseLinearWindow = [];
+  const centerClickedTargets = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
+
   let timer = null;
+  let lastDownOrKeyAt = 0;
+  let lastHumanScrollTriggerAt = 0;
+  let lastScrollAt = 0;
+  let lastScrollY = safeProbe(() => window.scrollY || 0, 0);
+  let lastZeroHoldRecordedAt = 0;
+  let lastPointerTypeAt = 0;
+  let mouseMovesSinceLastClick = 0;
+  let prevClick = null;
+
+  function isInternalEvent(e) {
+    return Boolean(e && e.target && e.target.dataset && e.target.dataset.clientlensInternal === 'true');
+  }
 
   function scheduleNotify() {
     if (typeof onUpdate !== 'function') return;
@@ -507,12 +542,16 @@ export function createBehaviorTracker(onUpdate) {
   }
 
   function onPointerMove(e) {
+    if (isInternalEvent(e)) return;
     if (e.isTrusted === false) {
       stats.untrustedEvents += 1;
       scheduleNotify();
       return;
     }
     stats.pointerMoves += 1;
+    if (e.pointerType) {
+      stats.lastPointerType = e.pointerType;
+    }
     if (samples.length < 30) {
       samples.push({ x: e.clientX, y: e.clientY });
     } else {
@@ -531,30 +570,243 @@ export function createBehaviorTracker(onUpdate) {
         stats.organicCurvature = true;
       }
     }
-    scheduleNotify();
-  }
-
-  function onClick(e) {
-    if (e.target && e.target.dataset && e.target.dataset.clientlensInternal === 'true') {
-      return;
-    }
-    if (e.isTrusted === false) {
-      stats.untrustedEvents += 1;
-    } else if (e.clientX === 0 && e.clientY === 0 && e.detail > 0) {
-      stats.zeroCoordClicks += 1;
+    if (e.pointerType === 'mouse' && !isTouchCapable) {
+      mouseMovesSinceLastClick += 1;
+      mouseLinearWindow.push({ x: e.clientX, y: e.clientY });
+      if (mouseLinearWindow.length > 10) {
+        mouseLinearWindow.shift();
+      }
+      if (mouseLinearWindow.length === 10) {
+        const p0 = mouseLinearWindow[0];
+        const p9 = mouseLinearWindow[9];
+        const dx = p9.x - p0.x;
+        const dy = p9.y - p0.y;
+        const len = Math.hypot(dx, dy);
+        if (len >= 120) {
+          let maxDev = 0;
+          for (let i = 1; i < 9; i += 1) {
+            const p = mouseLinearWindow[i];
+            const dev = Math.abs((p.x - p0.x) * dy - (p.y - p0.y) * dx) / len;
+            if (dev > maxDev) maxDev = dev;
+          }
+          if (maxDev < 0.5) {
+            stats.linearMousePaths += 1;
+            mouseLinearWindow.length = 0;
+          }
+        }
+      }
     }
     scheduleNotify();
   }
 
   function onPointerDown(e) {
+    if (isInternalEvent(e)) return;
     if (e.isTrusted === false) {
       stats.untrustedEvents += 1;
+      scheduleNotify();
+      return;
+    }
+    const now = nowTs();
+    lastDownOrKeyAt = now;
+    lastHumanScrollTriggerAt = now;
+    if (e.pointerType) {
+      stats.lastPointerType = e.pointerType;
+      lastPointerTypeAt = now;
+    }
+    activePointers.set(e.pointerId ?? 0, { ts: now, pointerType: e.pointerType || '' });
+  }
+
+  function onPointerUp(e) {
+    if (isInternalEvent(e)) return;
+    if (e.isTrusted === false) {
+      stats.untrustedEvents += 1;
+      scheduleNotify();
+      return;
+    }
+    const now = nowTs();
+    lastHumanScrollTriggerAt = now;
+    if (e.pointerType) {
+      stats.lastPointerType = e.pointerType;
+      lastPointerTypeAt = now;
+    }
+    const ptrId = e.pointerId ?? 0;
+    const down = activePointers.get(ptrId);
+    activePointers.delete(ptrId);
+    if (down) {
+      const holdMs = now - down.ts;
+      if (holdMs >= 0 && holdMs < 5 && now - lastZeroHoldRecordedAt > 20) {
+        lastZeroHoldRecordedAt = now;
+        if ((e.pointerType || down.pointerType) === 'touch') {
+          stats.zeroHoldTouchClicks += 1;
+        } else {
+          stats.zeroHoldClicks += 1;
+        }
+        scheduleNotify();
+      }
+    }
+  }
+
+  function onTouchStart(e) {
+    if (e.isTrusted === false) {
+      stats.untrustedEvents += 1;
+      scheduleNotify();
+      return;
+    }
+    const now = nowTs();
+    lastDownOrKeyAt = now;
+    lastHumanScrollTriggerAt = now;
+    stats.lastPointerType = 'touch';
+    lastPointerTypeAt = now;
+    const touches = e.changedTouches || [];
+    for (let i = 0; i < touches.length; i += 1) {
+      activeTouches.set(touches[i].identifier, now);
+    }
+  }
+
+  function onTouchMove(e) {
+    if (e.isTrusted !== false) {
+      lastHumanScrollTriggerAt = nowTs();
+    }
+  }
+
+  function onTouchEnd(e) {
+    if (e.isTrusted === false) {
+      stats.untrustedEvents += 1;
+      scheduleNotify();
+      return;
+    }
+    const now = nowTs();
+    lastHumanScrollTriggerAt = now;
+    const touches = e.changedTouches || [];
+    for (let i = 0; i < touches.length; i += 1) {
+      const id = touches[i].identifier;
+      const startTs = activeTouches.get(id);
+      activeTouches.delete(id);
+      if (
+        startTs !== undefined &&
+        now - startTs >= 0 &&
+        now - startTs < 5 &&
+        now - lastZeroHoldRecordedAt > 20
+      ) {
+        lastZeroHoldRecordedAt = now;
+        stats.zeroHoldTouchClicks += 1;
+        scheduleNotify();
+      }
+    }
+  }
+
+  function onMouseDown(e) {
+    if (e.isTrusted !== false) {
+      const now = nowTs();
+      lastDownOrKeyAt = now;
+      lastHumanScrollTriggerAt = now;
+    }
+  }
+
+  function onKeyDown(e) {
+    if (isInternalEvent(e)) return;
+    if (e.isTrusted === false) {
+      stats.syntheticInputs += 1;
+      scheduleNotify();
+      return;
+    }
+    const now = nowTs();
+    lastDownOrKeyAt = now;
+    lastHumanScrollTriggerAt = now;
+  }
+
+  function onInput(e) {
+    if (isInternalEvent(e)) return;
+    if (e.isTrusted === false) {
+      stats.syntheticInputs += 1;
       scheduleNotify();
     }
   }
 
+  function onWheel(e) {
+    if (e.isTrusted !== false) {
+      lastHumanScrollTriggerAt = nowTs();
+    }
+  }
+
+  function onClick(e) {
+    if (isInternalEvent(e)) return;
+    if (e.isTrusted === false) {
+      stats.untrustedEvents += 1;
+      scheduleNotify();
+      return;
+    }
+    const now = nowTs();
+    lastHumanScrollTriggerAt = now;
+    stats.trustedClicks += 1;
+
+    if (e.clientX === 0 && e.clientY === 0 && e.detail > 0) {
+      stats.zeroCoordClicks += 1;
+    }
+
+    if (e.detail > 0 && !(e.clientX === 0 && e.clientY === 0)) {
+      if (lastDownOrKeyAt === 0 || now - lastDownOrKeyAt > 1200) {
+        stats.orphanClicks += 1;
+      }
+
+      const target =
+        e.target && typeof e.target.closest === 'function'
+          ? e.target.closest('button, a, [role="tab"], [role="button"], input, select, summary') || e.target
+          : e.target;
+
+      if (target && typeof target.getBoundingClientRect === 'function') {
+        const rect = target.getBoundingClientRect();
+        if (rect.width >= 36 && rect.height >= 22) {
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          if (Math.abs(e.clientX - cx) <= 1.0 && Math.abs(e.clientY - cy) <= 1.0) {
+            if (!centerClickedTargets || !centerClickedTargets.has(target)) {
+              centerClickedTargets?.add(target);
+              stats.exactCenterClicks += 1;
+            }
+          }
+        }
+      }
+
+      if (prevClick && target !== prevClick.target) {
+        const dist = Math.hypot(e.clientX - prevClick.x, e.clientY - prevClick.y);
+        const dt = now - prevClick.ts;
+        if (dist >= 80 && dt > 0 && dt < 140) {
+          stats.rapidMultiTargetClicks += 1;
+        }
+        const effectiveType =
+          e.pointerType || (now - lastPointerTypeAt < 600 ? stats.lastPointerType : '');
+        if (!isTouchCapable && effectiveType === 'mouse' && dist >= 80 && mouseMovesSinceLastClick <= 1) {
+          stats.teleportedMouseClicks += 1;
+        }
+      }
+      prevClick = { target, x: e.clientX, y: e.clientY, ts: now };
+    }
+
+    mouseMovesSinceLastClick = 0;
+    mouseLinearWindow.length = 0;
+    scheduleNotify();
+  }
+
   function onScroll() {
+    const now = nowTs();
     stats.scrollEvents += 1;
+    const curY = safeProbe(() => window.scrollY || 0, 0);
+    const deltaY = Math.abs(curY - lastScrollY);
+    const sinceLastScroll = lastScrollAt > 0 ? now - lastScrollAt : Infinity;
+    const noRecentHumanTrigger =
+      lastHumanScrollTriggerAt === 0 || now - lastHumanScrollTriggerAt > 4500;
+
+    if (
+      now - initTs > 400 &&
+      deltaY >= 150 &&
+      noRecentHumanTrigger &&
+      (sinceLastScroll > 250 || lastHumanScrollTriggerAt === 0)
+    ) {
+      stats.programmaticScrolls += 1;
+    }
+    lastScrollAt = now;
+    lastScrollY = curY;
     scheduleNotify();
   }
 
@@ -570,6 +822,14 @@ export function createBehaviorTracker(onUpdate) {
 
   window.addEventListener('pointermove', onPointerMove, { passive: true });
   window.addEventListener('pointerdown', onPointerDown, { passive: true });
+  window.addEventListener('pointerup', onPointerUp, { passive: true });
+  window.addEventListener('touchstart', onTouchStart, { passive: true });
+  window.addEventListener('touchmove', onTouchMove, { passive: true });
+  window.addEventListener('touchend', onTouchEnd, { passive: true });
+  window.addEventListener('mousedown', onMouseDown, { passive: true });
+  window.addEventListener('keydown', onKeyDown, { passive: true });
+  window.addEventListener('input', onInput, { passive: true });
+  window.addEventListener('wheel', onWheel, { passive: true });
   window.addEventListener('click', onClick, { passive: true });
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('focus', onFocus, { passive: true });
@@ -581,6 +841,14 @@ export function createBehaviorTracker(onUpdate) {
       if (timer) clearTimeout(timer);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('input', onInput);
+      window.removeEventListener('wheel', onWheel);
       window.removeEventListener('click', onClick);
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('focus', onFocus);
@@ -1076,16 +1344,146 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
 
   // 13. Behavioral Telemetry
   if (behaviorStats) {
-    if ((behaviorStats.untrustedEvents || 0) > 0 || (behaviorStats.zeroCoordClicks || 0) > 0) {
-      botScore += 15;
+    const untrusted = behaviorStats.untrustedEvents || 0;
+    const syntheticInputs = behaviorStats.syntheticInputs || 0;
+    const zeroCoord = behaviorStats.zeroCoordClicks || 0;
+    const trustedClicks = behaviorStats.trustedClicks || 0;
+    const orphanClicks = behaviorStats.orphanClicks || 0;
+    const exactCenterClicks = behaviorStats.exactCenterClicks || 0;
+    const zeroHoldClicks = behaviorStats.zeroHoldClicks || 0;
+    const zeroHoldTouchClicks = behaviorStats.zeroHoldTouchClicks || 0;
+    const rapidMultiTargetClicks = behaviorStats.rapidMultiTargetClicks || 0;
+    const programmaticScrolls = behaviorStats.programmaticScrolls || 0;
+    const teleportedMouseClicks = behaviorStats.teleportedMouseClicks || 0;
+    const linearMousePaths = behaviorStats.linearMousePaths || 0;
+    const isDesktopNonTouch = (s.maxTouchPoints ?? 0) === 0;
+
+    let behaviorRisk = 0;
+    const reasons = [];
+    let hasBehavioralHardProof = false;
+
+    const totalSynthetic = untrusted + syntheticInputs;
+    if (totalSynthetic >= 2) {
+      behaviorRisk += 45;
+      hasBehavioralHardProof = true;
+    } else if (totalSynthetic === 1) {
+      behaviorRisk += 25;
+    }
+    if (untrusted > 0) reasons.push(`untrusted=${untrusted}`);
+    if (syntheticInputs > 0) reasons.push(`syntheticInputs=${syntheticInputs}`);
+
+    if (zeroCoord >= 2) {
+      behaviorRisk += 30;
+      hasBehavioralHardProof = true;
+      reasons.push(`zeroCoordClicks=${zeroCoord}`);
+    } else if (zeroCoord === 1) {
+      behaviorRisk += 15;
+      reasons.push(`zeroCoordClicks=1`);
+    }
+
+    if (orphanClicks >= 2) {
+      behaviorRisk += 35;
+      hasBehavioralHardProof = true;
+      reasons.push(`orphanClicks=${orphanClicks}`);
+    } else if (orphanClicks === 1) {
+      behaviorRisk += 18;
+      reasons.push(`orphanClicks=1`);
+    }
+
+    if (programmaticScrolls >= 3) {
+      behaviorRisk += 35;
+      reasons.push(`programmaticScrolls=${programmaticScrolls}`);
+    } else if (programmaticScrolls === 2) {
+      behaviorRisk += 25;
+      reasons.push('programmaticScrolls=2');
+    } else if (programmaticScrolls === 1) {
+      behaviorRisk += 12;
+      reasons.push('programmaticScrolls=1');
+    }
+
+    const centerRatio =
+      trustedClicks > 0 ? exactCenterClicks / Math.max(trustedClicks, exactCenterClicks) : 1;
+    if (exactCenterClicks >= 2 && centerRatio >= 0.6) {
+      if (exactCenterClicks >= 4) {
+        behaviorRisk += 45;
+        hasBehavioralHardProof = true;
+      } else if (exactCenterClicks === 3) {
+        behaviorRisk += 35;
+        hasBehavioralHardProof = true;
+      } else {
+        behaviorRisk += 20;
+      }
+      reasons.push(
+        `exactCenterClicks=${exactCenterClicks}${trustedClicks > 0 ? `/${trustedClicks}` : ''}`
+      );
+    }
+
+    if (zeroHoldTouchClicks >= 3) {
+      behaviorRisk += 35;
+      reasons.push(`zeroHoldTouch=${zeroHoldTouchClicks}`);
+    } else if (zeroHoldTouchClicks === 2) {
+      behaviorRisk += 25;
+      reasons.push('zeroHoldTouch=2');
+    } else if (zeroHoldTouchClicks === 1) {
+      behaviorRisk += 10;
+      reasons.push('zeroHoldTouch=1');
+    }
+
+    if (zeroHoldClicks >= 3) {
+      behaviorRisk += 15;
+      reasons.push(`zeroHoldClicks=${zeroHoldClicks}`);
+    } else if (zeroHoldClicks === 2) {
+      behaviorRisk += 10;
+      reasons.push('zeroHoldClicks=2');
+    }
+
+    if (rapidMultiTargetClicks >= 2) {
+      behaviorRisk += 30;
+      reasons.push(`rapidMultiTarget=${rapidMultiTargetClicks}`);
+    } else if (rapidMultiTargetClicks === 1) {
+      behaviorRisk += 15;
+      reasons.push('rapidMultiTarget=1');
+    }
+
+    if (isDesktopNonTouch) {
+      if (teleportedMouseClicks >= 3) {
+        behaviorRisk += 30;
+        reasons.push(`teleportedMouse=${teleportedMouseClicks}`);
+      } else if (teleportedMouseClicks === 2) {
+        behaviorRisk += 18;
+        reasons.push('teleportedMouse=2');
+      }
+
+      if (linearMousePaths >= 2) {
+        behaviorRisk += 25;
+        reasons.push(`linearMousePaths=${linearMousePaths}`);
+      } else if (linearMousePaths === 1) {
+        behaviorRisk += 12;
+        reasons.push('linearMousePaths=1');
+      }
+    }
+
+    behaviorRisk = Math.min(65, behaviorRisk);
+
+    if (behaviorRisk > 0) {
+      if (
+        !hasHardBotProof &&
+        !hasBehavioralHardProof &&
+        behaviorStats.organicCurvature &&
+        (behaviorStats.pointerMoves || 0) >= 6
+      ) {
+        behaviorRisk = Math.max(0, behaviorRisk - 10);
+      }
+      botScore += behaviorRisk;
       signals.push({
         id: 'behavior_telemetry',
         category: 'behavior',
         name: 'Interactive Pointer & Event Integrity',
-        status: 'triggered',
-        weight: 15,
-        observed: `untrusted=${behaviorStats.untrustedEvents || 0}, zeroCoordClicks=${behaviorStats.zeroCoordClicks || 0}`,
-        detail: 'Synthetic (isTrusted=false) or zero-coordinate programmatic clicks detected.',
+        status: behaviorRisk >= 35 ? 'triggered' : 'suspicious',
+        weight: behaviorRisk,
+        observed: reasons.join(', '),
+        detail:
+          'Synthetic (isTrusted=false), programmatic scroll jumps, or non-human robotic click/touch kinematics detected.',
       });
     } else if (
       behaviorStats.organicCurvature &&
@@ -1112,7 +1510,7 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
         name: 'Interactive Pointer & Event Integrity',
         status: 'normal',
         weight: 0,
-        observed: `moves=${behaviorStats.pointerMoves || 0}, scrolls=${behaviorStats.scrollEvents || 0}`,
+        observed: `moves=${behaviorStats.pointerMoves || 0}, clicks=${trustedClicks}, scrolls=${behaviorStats.scrollEvents || 0}`,
         detail: 'Awaiting further user interaction or neutral interaction state.',
       });
     }
@@ -1713,7 +2111,9 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
   if (isLikelyBot && isEmbedded) {
     verdict = 'hybrid_automated_webview';
     policy = 'block_or_restrict';
-    summary = `High-risk automated/cloud traffic (${botScore}/100) spoofing an embedded ${clientLabel} environment.`;
+    summary = isCloudBrowser
+      ? `High-risk automated/cloud traffic (${botScore}/100) spoofing an embedded ${clientLabel} environment.`
+      : `Automated agent interactions (${botScore}/100 risk score) detected inside an embedded ${clientLabel} container.`;
   } else if (isLikelyBot) {
     verdict = 'cloud_bot';
     policy = botScore >= 70 ? 'block_or_restrict' : 'challenge_or_step_up';
@@ -1758,7 +2158,7 @@ export function analyzeSnapshot(snapshot = {}, serverSignals = null, behaviorSta
 }
 
 /**
- * 10 Realistic Raw Simulation Profiles
+ * 11 Realistic Raw Simulation Profiles
  */
 export const SIMULATION_PROFILES = [
   {
@@ -2431,6 +2831,93 @@ export const SIMULATION_PROFILES = [
       zeroCoordClicks: 0,
       scrollEvents: 2,
       hasFocus: true,
+    },
+  },
+  {
+    id: 'agent_in_ios_wkwebview',
+    label: 'Agent Driving iOS WKWebView',
+    description: 'Real iPhone WKWebView (Safari UA) driven by an automated agent with exact-center zero-hold taps and programmatic scrolls.',
+    snapshot: {
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone',
+      vendor: 'Apple Computer, Inc.',
+      languages: ['en-US'],
+      hardwareConcurrency: 4,
+      deviceMemory: null,
+      maxTouchPoints: 5,
+      devicePixelRatio: 3,
+      userAgentData: null,
+      webdriver: false,
+      webdriverOwnProperty: false,
+      automationGlobals: [],
+      tamperedApis: [],
+      hasChromeObject: false,
+      pluginsCount: 0,
+      pdfViewerEnabled: false,
+      notificationPermissionMismatch: false,
+      webgl: {
+        supported: true,
+        vendor: 'Apple Inc.',
+        renderer: 'Apple GPU',
+      },
+      screen: { width: 440, height: 956, availWidth: 440, availHeight: 956 },
+      viewport: { innerWidth: 440, innerHeight: 894, outerWidth: 440, outerHeight: 894 },
+      isFullscreen: false,
+      pointerFine: false,
+      canHover: false,
+      displayModeStandalone: false,
+      iosStandalone: false,
+      webviewBridges: [],
+      isSecureContext: true,
+      isInIframe: false,
+      ancestorOrigins: [],
+      capabilities: {
+        serviceWorker: false,
+        webShare: false,
+        digitalCredentials: false,
+        applePay: false,
+        webkitNamespace: false,
+        webkitMessageHandlerKeys: [],
+        caches: true,
+        pushManager: false,
+      },
+      viewportUnits: {
+        svh: 894,
+        lvh: 894,
+        dvh: 894,
+        chromeDelta: 0,
+        safeAreaTop: 62,
+        safeAreaBottom: 0,
+      },
+      referrer: '',
+      historyLength: 1,
+      hasOpener: false,
+      navigationType: 'navigate',
+      timeZone: 'America/Los_Angeles',
+      timezoneOffset: 480,
+      speechVoicesCount: 0,
+      storageAvailable: { localStorage: true, sessionStorage: true, cookiesEnabled: true },
+    },
+    serverSignals: null,
+    behaviorStats: {
+      pointerMoves: 0,
+      organicCurvature: false,
+      untrustedEvents: 0,
+      zeroCoordClicks: 0,
+      scrollEvents: 2,
+      hasFocus: true,
+      trustedClicks: 3,
+      orphanClicks: 0,
+      exactCenterClicks: 3,
+      zeroHoldClicks: 0,
+      zeroHoldTouchClicks: 3,
+      rapidMultiTargetClicks: 0,
+      teleportedMouseClicks: 0,
+      linearMousePaths: 0,
+      programmaticScrolls: 2,
+      syntheticInputs: 0,
+      lastPointerType: 'touch',
     },
   },
 ];

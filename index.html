@@ -254,6 +254,13 @@
                 <td>Custom desktop app User-Agent or origin</td>
                 <td>Offer "Open in Browser" or copy-link escape for external OAuth</td>
               </tr>
+              <tr>
+                <td><strong>Agent Driving In-App WebView</strong></td>
+                <td><span class="badge badge-embedded">Medium–High (On Interaction)</span></td>
+                <td>Synthetic <code>isTrusted=false</code> clicks/inputs, orphan clicks, programmatic <code>scrollTo</code> jumps, &lt;5ms touch holds, exact-center &amp; rapid multi-target taps</td>
+                <td>Session behavioral challenge / WebAuthn / rate limiting</td>
+                <td>Allow passive WebView humans (0/100); challenge or block robotic interactions</td>
+              </tr>
             </tbody>
           </table>
         </div>

@@ -614,6 +614,219 @@ describe('ClientLens Dual-Axis Detector', () => {
     assert.equal(electron.clientContext.hostApp, 'Electron');
     assert.equal(electron.clientContext.isEmbedded, true);
   });
+
+  it('keeps passive human reading in iOS WKWebView at 0/100 bot score', () => {
+    const p = getProfile('ios_spoofed_wkwebview');
+    const res = analyzeSnapshot(p.snapshot, null, {
+      pointerMoves: 0,
+      organicCurvature: false,
+      untrustedEvents: 0,
+      zeroCoordClicks: 0,
+      scrollEvents: 0,
+      hasFocus: true,
+      trustedClicks: 0,
+    });
+    assert.equal(res.verdict, 'ios_wkwebview');
+    assert.equal(res.botAssessment.score, 0);
+    assert.equal(res.botAssessment.isLikelyBot, false);
+  });
+
+  it('keeps normal human tapping 5 buttons and flick-scrolling in iOS WKWebView at 0/100', () => {
+    const p = getProfile('ios_spoofed_wkwebview');
+    const res = analyzeSnapshot(p.snapshot, null, {
+      pointerMoves: 0,
+      organicCurvature: false,
+      untrustedEvents: 0,
+      zeroCoordClicks: 0,
+      scrollEvents: 538,
+      hasFocus: false,
+      trustedClicks: 5,
+      orphanClicks: 0,
+      exactCenterClicks: 0,
+      zeroHoldClicks: 0,
+      zeroHoldTouchClicks: 0,
+      rapidMultiTargetClicks: 0,
+      programmaticScrolls: 0,
+      syntheticInputs: 0,
+      lastPointerType: 'touch',
+    });
+    assert.equal(res.verdict, 'ios_wkwebview');
+    assert.equal(res.botAssessment.score, 0);
+    assert.equal(res.botAssessment.isLikelyBot, false);
+  });
+
+  it('does not penalize accidental or diluted exact-center taps in normal iOS WKWebView', () => {
+    const p = getProfile('ios_spoofed_wkwebview');
+    const singleAccidental = analyzeSnapshot(p.snapshot, null, {
+      pointerMoves: 0,
+      organicCurvature: false,
+      untrustedEvents: 0,
+      zeroCoordClicks: 0,
+      scrollEvents: 12,
+      hasFocus: true,
+      trustedClicks: 4,
+      exactCenterClicks: 1,
+      lastPointerType: 'touch',
+    });
+    assert.equal(singleAccidental.botAssessment.score, 0);
+    assert.equal(singleAccidental.botAssessment.isLikelyBot, false);
+
+    const diluted = analyzeSnapshot(p.snapshot, null, {
+      pointerMoves: 0,
+      organicCurvature: false,
+      untrustedEvents: 0,
+      zeroCoordClicks: 0,
+      scrollEvents: 40,
+      hasFocus: true,
+      trustedClicks: 20,
+      exactCenterClicks: 2,
+      lastPointerType: 'touch',
+    });
+    assert.equal(diluted.botAssessment.score, 0);
+    assert.equal(diluted.botAssessment.isLikelyBot, false);
+  });
+
+  it('ignores desktop-only mouse kinematics on touch-capable iOS WKWebView', () => {
+    const p = getProfile('ios_spoofed_wkwebview');
+    const res = analyzeSnapshot(p.snapshot, null, {
+      pointerMoves: 0,
+      organicCurvature: false,
+      untrustedEvents: 0,
+      zeroCoordClicks: 0,
+      scrollEvents: 10,
+      hasFocus: true,
+      trustedClicks: 5,
+      teleportedMouseClicks: 5,
+      linearMousePaths: 5,
+      lastPointerType: 'touch',
+    });
+    assert.equal(res.botAssessment.score, 0);
+    assert.equal(res.botAssessment.isLikelyBot, false);
+  });
+
+  it('keeps macOS desktop trackpad Tap-to-Click safe from bot false positives', () => {
+    const res = analyzeSnapshot(
+      makeNormalSnapshot({ maxTouchPoints: 0 }),
+      null,
+      {
+        pointerMoves: 25,
+        organicCurvature: true,
+        untrustedEvents: 0,
+        zeroCoordClicks: 0,
+        scrollEvents: 8,
+        hasFocus: true,
+        trustedClicks: 8,
+        zeroHoldClicks: 8,
+        lastPointerType: 'mouse',
+      }
+    );
+    assert.equal(res.verdict, 'standard_browser');
+    assert.equal(res.botAssessment.isLikelyBot, false);
+    assert.ok(res.botAssessment.score < 20);
+  });
+
+  it('detects agent driving real iOS WKWebView via evaluateJavaScript synthetic clicks', () => {
+    const p = getProfile('ios_spoofed_wkwebview');
+    const res = analyzeSnapshot(p.snapshot, null, {
+      pointerMoves: 0,
+      organicCurvature: false,
+      untrustedEvents: 2,
+      zeroCoordClicks: 0,
+      scrollEvents: 0,
+      hasFocus: true,
+    });
+    assert.equal(res.verdict, 'hybrid_automated_webview');
+    assert.equal(res.clientContext.type, 'ios_wkwebview');
+    assert.equal(res.botAssessment.isLikelyBot, true);
+    assert.ok(res.botAssessment.score >= 45);
+    assert.equal(res.policy, 'block_or_restrict');
+  });
+
+  it('detects agent driving real iOS WKWebView via synthetic click plus programmatic scrolls', () => {
+    const p = getProfile('ios_spoofed_wkwebview');
+    const res = analyzeSnapshot(p.snapshot, null, {
+      pointerMoves: 0,
+      organicCurvature: false,
+      untrustedEvents: 1,
+      zeroCoordClicks: 0,
+      scrollEvents: 3,
+      hasFocus: true,
+      programmaticScrolls: 2,
+    });
+    assert.equal(res.verdict, 'hybrid_automated_webview');
+    assert.equal(res.clientContext.type, 'ios_wkwebview');
+    assert.equal(res.botAssessment.isLikelyBot, true);
+    assert.ok(res.botAssessment.score >= 45);
+  });
+
+  it('detects agent driving real iOS WKWebView via trusted robotic taps (agent_in_ios_wkwebview profile)', () => {
+    const p = getProfile('agent_in_ios_wkwebview');
+    const res = analyzeSnapshot(p.snapshot, p.serverSignals, p.behaviorStats);
+    assert.equal(res.verdict, 'hybrid_automated_webview');
+    assert.equal(res.clientContext.type, 'ios_wkwebview');
+    assert.equal(res.botAssessment.isLikelyBot, true);
+    assert.ok(res.botAssessment.score >= 45);
+    assert.equal(res.policy, 'block_or_restrict');
+  });
+
+  it('detects agent driving real iOS WKWebView via rapid multi-target exact-center taps', () => {
+    const p = getProfile('ios_spoofed_wkwebview');
+    const res = analyzeSnapshot(p.snapshot, null, {
+      pointerMoves: 0,
+      organicCurvature: false,
+      untrustedEvents: 0,
+      zeroCoordClicks: 0,
+      scrollEvents: 0,
+      hasFocus: true,
+      trustedClicks: 3,
+      exactCenterClicks: 2,
+      rapidMultiTargetClicks: 2,
+      lastPointerType: 'touch',
+    });
+    assert.equal(res.verdict, 'hybrid_automated_webview');
+    assert.equal(res.botAssessment.isLikelyBot, true);
+    assert.ok(res.botAssessment.score >= 45);
+  });
+
+  it('detects agent driving real iOS WKWebView via repeated programmatic scrolls and orphan click', () => {
+    const p = getProfile('ios_spoofed_wkwebview');
+    const res = analyzeSnapshot(p.snapshot, null, {
+      pointerMoves: 0,
+      organicCurvature: false,
+      untrustedEvents: 0,
+      zeroCoordClicks: 0,
+      scrollEvents: 4,
+      hasFocus: true,
+      trustedClicks: 1,
+      orphanClicks: 1,
+      programmaticScrolls: 3,
+    });
+    assert.equal(res.verdict, 'hybrid_automated_webview');
+    assert.equal(res.botAssessment.isLikelyBot, true);
+    assert.ok(res.botAssessment.score >= 45);
+  });
+
+  it('detects local desktop agent with teleporting exact-center mouse clicks', () => {
+    const res = analyzeSnapshot(
+      makeNormalSnapshot({ maxTouchPoints: 0 }),
+      null,
+      {
+        pointerMoves: 1,
+        organicCurvature: false,
+        untrustedEvents: 0,
+        zeroCoordClicks: 0,
+        scrollEvents: 0,
+        hasFocus: true,
+        trustedClicks: 3,
+        exactCenterClicks: 3,
+        teleportedMouseClicks: 2,
+        lastPointerType: 'mouse',
+      }
+    );
+    assert.equal(res.verdict, 'cloud_bot');
+    assert.equal(res.botAssessment.isLikelyBot, true);
+    assert.ok(res.botAssessment.score >= 45);
+  });
 });
 
 describe('ClientLens Server Integration', () => {

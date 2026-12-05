@@ -2,7 +2,7 @@
 
 Zero-dependency landing page and dual-axis browser telemetry kit for detecting:
 
-1. **Automated Bots & Cloud / Headless Browsers** (`navigator.webdriver`, Playwright/Puppeteer/Selenium/CDC globals, stealth `webdriver` property overrides, patched native APIs, software WebGL renderers like SwiftShader/llvmpipe, OS/GPU/touch mismatches, headless viewport geometry, container timezone mismatches, behavioral pointer analysis, plus server `Sec-CH-UA` and cloud CIDR checks).
+1. **Automated Bots, Agents & Cloud / Headless Browsers** (`navigator.webdriver`, Playwright/Puppeteer/Selenium/CDC globals, stealth `webdriver` property overrides, patched native APIs, software WebGL renderers like SwiftShader/llvmpipe, OS/GPU/touch mismatches, headless viewport geometry, container timezone mismatches, agent-interaction kinematics — synthetic `isTrusted=false` events, orphan clicks, programmatic scrolls, exact-center & <5ms zero-hold touch taps with normal-WebView false-positive protection — plus server `Sec-CH-UA` and cloud CIDR checks).
 2. **Embedded Client Browsers & WebViews** (Branded In-App Browsers like Instagram/Facebook/Threads/TikTok/WeChat/LINE, Android WebView via `; wv)` / `X-Requested-With` / capability probes, iOS `WKWebView` with PWA standalone guard and Safari-UA capability checks, Android Chrome Custom Tabs via `android-app://` referrer, honest heuristic detection for classic & iOS 26/27 full-bleed `SFSafariViewController`, and Desktop WebViews such as Electron/WebView2/Tauri/CEF/macOS WKWebView).
 
 ## Deploy to GitHub Pages (`nnxblue-dev/nnxblue-dev.github.io`)
