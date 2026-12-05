@@ -1,0 +1,408 @@
+import { describe, it, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { analyzeSnapshot, SIMULATION_PROFILES } from '../detector.js';
+import { createServer } from '../server.mjs';
+
+function getProfile(id) {
+  const found = SIMULATION_PROFILES.find((p) => p.id === id);
+  assert.ok(found, `Missing simulation profile: ${id}`);
+  return found;
+}
+
+function makeNormalSnapshot(overrides = {}) {
+  return {
+    userAgent:
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    platform: 'MacIntel',
+    vendor: 'Google Inc.',
+    languages: ['en-US', 'en'],
+    hardwareConcurrency: 8,
+    deviceMemory: 8,
+    maxTouchPoints: 0,
+    devicePixelRatio: 2,
+    userAgentData: {
+      mobile: false,
+      platform: 'macOS',
+      brands: [{ brand: 'Google Chrome', version: '131' }],
+    },
+    webdriver: false,
+    webdriverOwnProperty: false,
+    automationGlobals: [],
+    tamperedApis: [],
+    hasChromeObject: true,
+    pluginsCount: 5,
+    pdfViewerEnabled: true,
+    notificationPermissionMismatch: false,
+    webgl: {
+      supported: true,
+      vendor: 'Google Inc. (Apple)',
+      renderer: 'ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Pro, Unspecified Version)',
+    },
+    screen: { width: 1728, height: 1117, availWidth: 1728, availHeight: 1080 },
+    viewport: { innerWidth: 1440, innerHeight: 820, outerWidth: 1440, outerHeight: 910 },
+    isFullscreen: false,
+    pointerFine: true,
+    canHover: true,
+    displayModeStandalone: false,
+    iosStandalone: false,
+    webviewBridges: [],
+    referrer: 'https://www.google.com/',
+    historyLength: 3,
+    hasOpener: false,
+    navigationType: 'navigate',
+    timeZone: 'America/Los_Angeles',
+    timezoneOffset: 480,
+    speechVoicesCount: 15,
+    storageAvailable: { localStorage: true, sessionStorage: true, cookiesEnabled: true },
+    ...overrides,
+  };
+}
+
+describe('ClientLens Dual-Axis Detector', () => {
+  it('classifies standard Desktop Chrome without false positives', () => {
+    const res = analyzeSnapshot(makeNormalSnapshot());
+    assert.equal(res.verdict, 'standard_browser');
+    assert.equal(res.botAssessment.isLikelyBot, false);
+    assert.equal(res.clientContext.isEmbedded, false);
+    assert.equal(res.policy, 'allow');
+  });
+
+  it('classifies standard Desktop Safari without false positives', () => {
+    const res = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent:
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
+        vendor: 'Apple Computer, Inc.',
+        userAgentData: null,
+        hasChromeObject: false,
+        pluginsCount: 0,
+        pdfViewerEnabled: true,
+        webgl: { supported: true, vendor: 'Apple Inc.', renderer: 'Apple GPU' },
+      })
+    );
+    assert.equal(res.verdict, 'standard_browser');
+    assert.equal(res.botAssessment.isLikelyBot, false);
+    assert.equal(res.clientContext.isEmbedded, false);
+    assert.equal(res.policy, 'allow');
+  });
+
+  it('classifies standard Mobile Safari iOS without false positives', () => {
+    const res = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent:
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+        platform: 'iPhone',
+        vendor: 'Apple Computer, Inc.',
+        maxTouchPoints: 5,
+        devicePixelRatio: 3,
+        userAgentData: null,
+        hasChromeObject: false,
+        pluginsCount: 0,
+        pdfViewerEnabled: false,
+        pointerFine: false,
+        canHover: false,
+        screen: { width: 393, height: 852, availWidth: 393, availHeight: 852 },
+        viewport: { innerWidth: 393, innerHeight: 724, outerWidth: 393, outerHeight: 724 },
+        referrer: 'https://www.google.com/',
+        historyLength: 2,
+        webgl: { supported: true, vendor: 'Apple Inc.', renderer: 'Apple GPU' },
+      })
+    );
+    assert.equal(res.verdict, 'standard_browser');
+    assert.equal(res.botAssessment.isLikelyBot, false);
+    assert.equal(res.clientContext.isEmbedded, false);
+    assert.equal(res.policy, 'allow');
+  });
+
+  it('classifies standard Desktop Firefox without false positives', () => {
+    const res = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0',
+        platform: 'Linux x86_64',
+        vendor: '',
+        userAgentData: null,
+        hasChromeObject: false,
+        pluginsCount: 0,
+        pdfViewerEnabled: true,
+        webgl: { supported: true, vendor: 'AMD', renderer: 'AMD Radeon RX 6800 XT' },
+      })
+    );
+    assert.equal(res.verdict, 'standard_browser');
+    assert.equal(res.botAssessment.isLikelyBot, false);
+    assert.equal(res.clientContext.isEmbedded, false);
+    assert.equal(res.policy, 'allow');
+  });
+
+  it('guards iOS Home Screen PWA (iosStandalone=true) from WKWebView or bot misclassification', () => {
+    const res = analyzeSnapshot(
+      makeNormalSnapshot({
+        userAgent:
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22B83',
+        platform: 'iPhone',
+        vendor: 'Apple Computer, Inc.',
+        maxTouchPoints: 5,
+        devicePixelRatio: 3,
+        userAgentData: null,
+        hasChromeObject: false,
+        pluginsCount: 0,
+        pdfViewerEnabled: false,
+        pointerFine: false,
+        canHover: false,
+        iosStandalone: true,
+        displayModeStandalone: true,
+        screen: { width: 393, height: 852, availWidth: 393, availHeight: 852 },
+        viewport: { innerWidth: 393, innerHeight: 852, outerWidth: 393, outerHeight: 852 },
+        webgl: { supported: true, vendor: 'Apple Inc.', renderer: 'Apple GPU' },
+      })
+    );
+    assert.equal(res.clientContext.type, 'pwa_standalone');
+    assert.equal(res.clientContext.isEmbedded, false);
+    assert.equal(res.botAssessment.isLikelyBot, false);
+    assert.equal(res.policy, 'allow');
+  });
+
+  it('detects Headless Playwright Cloud Browser', () => {
+    const p = getProfile('cloud_playwright');
+    const res = analyzeSnapshot(p.snapshot, p.serverSignals, p.behaviorStats);
+    assert.equal(res.verdict, 'cloud_bot');
+    assert.equal(res.botAssessment.isLikelyBot, true);
+    assert.equal(res.botAssessment.isCloudBrowser, true);
+    assert.equal(res.policy, 'block_or_restrict');
+  });
+
+  it('detects Stealth Cloud VM spoofing macOS Chrome', () => {
+    const p = getProfile('stealth_cloud_vm');
+    const res = analyzeSnapshot(p.snapshot, p.serverSignals, p.behaviorStats);
+    assert.equal(res.verdict, 'cloud_bot');
+    assert.equal(res.botAssessment.isLikelyBot, true);
+    assert.equal(res.botAssessment.isCloudBrowser, true);
+  });
+
+  it('never lets organic pointer curvature override hard webdriver proof', () => {
+    const p = getProfile('cloud_playwright');
+    const res = analyzeSnapshot(
+      { ...p.snapshot, webgl: { supported: true, vendor: 'Intel', renderer: 'Intel Iris' }, languages: ['en-US'], timeZone: 'America/Los_Angeles', automationGlobals: [], userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36', platform: 'Win32', hasChromeObject: true, pluginsCount: 5, pdfViewerEnabled: true, viewport: { innerWidth: 1280, innerHeight: 720, outerWidth: 1280, outerHeight: 800 }, userAgentData: null },
+      null,
+      { pointerMoves: 20, organicCurvature: true, untrustedEvents: 0, zeroCoordClicks: 0, scrollEvents: 4, hasFocus: true }
+    );
+    assert.equal(res.botAssessment.isLikelyBot, true);
+    assert.ok(res.botAssessment.score >= 45);
+  });
+
+  it('detects Android WebView and extracts host app package', () => {
+    const p = getProfile('android_webview');
+    const res = analyzeSnapshot(p.snapshot, p.serverSignals, p.behaviorStats);
+    assert.equal(res.verdict, 'android_webview');
+    assert.equal(res.clientContext.type, 'android_webview');
+    assert.equal(res.clientContext.isEmbedded, true);
+    assert.equal(res.clientContext.hostApp, 'com.acme.shopping');
+    assert.equal(res.policy, 'prompt_open_external');
+    assert.equal(res.botAssessment.isLikelyBot, false);
+  });
+
+  it('detects iOS WKWebView', () => {
+    const p = getProfile('ios_wkwebview');
+    const res = analyzeSnapshot(p.snapshot, p.serverSignals, p.behaviorStats);
+    assert.equal(res.verdict, 'ios_wkwebview');
+    assert.equal(res.clientContext.type, 'ios_wkwebview');
+    assert.equal(res.clientContext.isEmbedded, true);
+    assert.equal(res.policy, 'prompt_open_external');
+    assert.equal(res.botAssessment.isLikelyBot, false);
+  });
+
+  it('detects Instagram, Facebook, TikTok, and WeChat In-App Browsers with exact hostApp', () => {
+    const cases = [
+      {
+        hostApp: 'Instagram',
+        ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/22A3354 Instagram 342.0.0',
+      },
+      {
+        hostApp: 'Facebook',
+        ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/22A3354 [FBAN/FBIOS;FBAV/480.0.0]',
+      },
+      {
+        hostApp: 'TikTok',
+        ua: 'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36 BytedanceWebview/d8a21c6',
+      },
+      {
+        hostApp: 'WeChat',
+        ua: 'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36 MicroMessenger/8.0.50',
+      },
+    ];
+
+    for (const tc of cases) {
+      const isAndroid = /Android/i.test(tc.ua);
+      const res = analyzeSnapshot(
+        makeNormalSnapshot({
+          userAgent: tc.ua,
+          platform: isAndroid ? 'Linux armv81' : 'iPhone',
+          maxTouchPoints: 5,
+          devicePixelRatio: 3,
+          userAgentData: null,
+          hasChromeObject: false,
+          pluginsCount: 0,
+          pdfViewerEnabled: false,
+          pointerFine: false,
+          canHover: false,
+          webgl: { supported: true, vendor: isAndroid ? 'ARM' : 'Apple Inc.', renderer: isAndroid ? 'Mali-G715' : 'Apple GPU' },
+        })
+      );
+      assert.equal(res.clientContext.type, 'in_app_browser');
+      assert.equal(res.clientContext.hostApp, tc.hostApp);
+      assert.equal(res.clientContext.isEmbedded, true);
+      assert.equal(res.policy, 'prompt_open_external');
+    }
+  });
+
+  it('detects Android Chrome Custom Tab and extracts launching package', () => {
+    const p = getProfile('chrome_custom_tab');
+    const res = analyzeSnapshot(p.snapshot, p.serverSignals, p.behaviorStats);
+    assert.equal(res.verdict, 'chrome_custom_tab');
+    assert.equal(res.clientContext.type, 'chrome_custom_tab');
+    assert.equal(res.clientContext.isEmbedded, true);
+    assert.equal(res.clientContext.hostApp, 'com.google.android.gm');
+    assert.equal(res.policy, 'prompt_open_external');
+  });
+
+  it('classifies suspected iOS SFSafariViewController honestly as heuristic', () => {
+    const p = getProfile('safari_vc');
+    const res = analyzeSnapshot(p.snapshot, p.serverSignals, p.behaviorStats);
+    assert.equal(res.verdict, 'safari_view_controller');
+    assert.equal(res.clientContext.type, 'safari_view_controller');
+    assert.equal(res.clientContext.isEmbedded, true);
+    assert.notEqual(res.clientContext.confidence, 'high');
+    assert.ok(['low', 'medium'].includes(res.clientContext.confidence));
+    assert.equal(res.policy, 'prompt_open_external');
+  });
+
+  it('detects Hybrid Automated WebView spoofing mobile WebView from cloud', () => {
+    const p = getProfile('hybrid_bot_webview');
+    const res = analyzeSnapshot(p.snapshot, p.serverSignals, p.behaviorStats);
+    assert.equal(res.verdict, 'hybrid_automated_webview');
+    assert.equal(res.botAssessment.isLikelyBot, true);
+    assert.equal(res.clientContext.isEmbedded, true);
+    assert.equal(res.policy, 'block_or_restrict');
+  });
+});
+
+describe('ClientLens Server Integration', () => {
+  let server;
+  let baseUrl;
+
+  async function ensureStarted() {
+    if (server) return;
+    server = createServer();
+    await new Promise((resolve) => {
+      server.listen(0, '127.0.0.1', () => {
+        const addr = server.address();
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+  }
+
+  after(async () => {
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('GET / returns 200 HTML with Accept-CH header', async () => {
+    await ensureStarted();
+    const res = await fetch(`${baseUrl}/`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type') || '', /text\/html/);
+    assert.ok(res.headers.get('accept-ch'));
+    const html = await res.text();
+    assert.match(html, /ClientLens/);
+  });
+
+  it('GET /api/inspect detects X-Requested-With, HeadlessChrome Sec-CH-UA, missing Accept-Language, and cloud IP', async () => {
+    await ensureStarted();
+    const { status, body } = await new Promise((resolve, reject) => {
+      const addr = server.address();
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port: addr.port,
+          path: '/api/inspect',
+          method: 'GET',
+          headers: {
+            'X-Requested-With': 'com.acme.shopping',
+            'Sec-CH-UA': '"HeadlessChrome";v="131"',
+            'X-Forwarded-For': '54.210.18.42',
+            'User-Agent': 'Mozilla/5.0 HeadlessChrome/131.0.0.0',
+          },
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            resolve({
+              status: res.statusCode,
+              body: Buffer.concat(chunks).toString('utf8'),
+            });
+          });
+        }
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(status, 200);
+    const data = JSON.parse(body);
+    assert.equal(data.xRequestedWith, 'com.acme.shopping');
+    assert.match(data.secChUa, /HeadlessChrome/);
+    assert.equal(data.acceptLanguage, '');
+    assert.equal(data.clientIp, '54.210.18.42');
+    assert.equal(data.cloudProviderMatch?.provider, 'AWS');
+    assert.ok(Array.isArray(data.headerAnomalies));
+    assert.ok(data.headerAnomalies.length >= 3);
+  });
+
+  it('POST /api/telemetry validates JSON and echoes verdict', async () => {
+    await ensureStarted();
+    const res = await fetch(`${baseUrl}/api/telemetry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ verdict: 'cloud_bot', score: 90 }),
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.ok, true);
+    assert.equal(data.verdict, 'cloud_bot');
+    assert.ok(data.receivedAt);
+  });
+
+  it('rejects path traversal attempts safely', async () => {
+    await ensureStarted();
+    // Raw http.request preserves /../../etc/passwd without client-side URL normalization
+    const status = await new Promise((resolve, reject) => {
+      const addr = server.address();
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port: addr.port,
+          path: '/../../etc/passwd',
+          method: 'GET',
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        }
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.ok([400, 403, 404].includes(status), `Expected 400/403/404, got ${status}`);
+  });
+
+  it('GET /favicon.svg returns 200 image/svg+xml', async () => {
+    await ensureStarted();
+    const res = await fetch(`${baseUrl}/favicon.svg`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type') || '', /image\/svg\+xml/);
+    const svg = await res.text();
+    assert.match(svg, /<svg/);
+  });
+});

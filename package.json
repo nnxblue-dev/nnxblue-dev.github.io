@@ -1,0 +1,13 @@
+{
+  "name": "client-lens",
+  "version": "1.0.0",
+  "description": "Dual-axis landing page & detection kit for cloud/automated bots and embedded client browsers (WebView, In-App Browsers, Chrome Custom Tabs, SFSafariViewController).",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/detector.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

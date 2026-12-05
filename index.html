@@ -1,1 +1,311 @@
-Test
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClientLens — Cloud Bot, WebView & In-App Browser Detection</title>
+  <meta
+    name="description"
+    content="Detect cloud/headless automation bots and embedded client browsers (Android WebView, iOS WKWebView, In-App Browsers, Chrome Custom Tabs, and SFSafariViewController) in real time."
+  />
+  <meta name="clientlens-inspect-url" content="" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#live-verdict" class="brand" id="brand-link">
+        <span class="brand-mark" aria-hidden="true">CL</span>
+        <span>ClientLens</span>
+      </a>
+      <nav class="header-nav" aria-label="Primary Navigation">
+        <a href="#live-verdict" id="nav-verdict">Live Verdict</a>
+        <a href="#simulator" id="nav-simulator">Simulator</a>
+        <a href="#signals" id="nav-signals">Signals</a>
+        <a href="#reliability-code" id="nav-reliability">Reliability &amp; Code</a>
+      </nav>
+      <div class="header-status" id="header-status-readout" aria-live="polite">
+        <span class="status-dot status-allow" id="header-status-dot"></span>
+        <span id="header-status-text">Inspecting…</span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="container">
+      <section id="live-verdict">
+        <div class="hero-intro">
+          <h1>Know whether a visitor is human, a cloud browser, or an in-app WebView.</h1>
+          <p>
+            Dual-axis browser telemetry inspecting WebDriver artifacts, software WebGL rasterizers,
+            OS mismatches, native JS bridges, and HTTP request headers to adapt checkout, OAuth, and bot defenses automatically.
+          </p>
+        </div>
+
+        <article class="card verdict-grid" aria-label="Live Session Verdict">
+          <div class="verdict-main">
+            <div>
+              <div class="verdict-kicker" id="verdict-source-label">Live Session Inspection</div>
+              <div class="verdict-title-row">
+                <h2 class="verdict-title" id="verdict-title">Analyzing session…</h2>
+                <span class="badge badge-neutral" id="verdict-policy-badge">Evaluating</span>
+              </div>
+              <p class="verdict-summary" id="verdict-summary">
+                Running client-side probes and checking server request headers…
+              </p>
+            </div>
+
+            <div class="policy-bar" id="adaptive-policy-bar">
+              <div class="policy-header">
+                <span class="policy-title" id="policy-bar-title">Adaptive Policy Action</span>
+                <span class="badge badge-neutral mono" id="policy-bar-code">policy: pending</span>
+              </div>
+              <p class="policy-body" id="policy-bar-body">
+                Waiting for classification verdict.
+              </p>
+              <div class="policy-actions" id="policy-bar-actions"></div>
+              <div class="policy-note" id="policy-bar-note" hidden></div>
+            </div>
+          </div>
+
+          <aside class="verdict-metrics" aria-label="Telemetry Metrics">
+            <div class="metric-block">
+              <div class="metric-row-head">
+                <span class="metric-label">Automation / Cloud Risk</span>
+                <span class="risk-score-val mono" id="bot-score-readout">0 / 100</span>
+              </div>
+              <div class="risk-meter-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="bot-risk-progressbar">
+                <div class="risk-meter-fill" id="bot-risk-fill"></div>
+              </div>
+            </div>
+
+            <div class="metric-block">
+              <div class="metric-row-head">
+                <span class="metric-label">Client Container</span>
+                <span class="badge badge-neutral" id="container-confidence-badge">—</span>
+              </div>
+              <div class="container-val" id="container-label-readout">Detecting…</div>
+            </div>
+
+            <div class="metric-block">
+              <div class="telemetry-kv-grid">
+                <div class="kv-item">
+                  <div class="kv-key">OS &amp; Engine</div>
+                  <div class="kv-val mono" id="kv-os-engine">—</div>
+                </div>
+                <div class="kv-item">
+                  <div class="kv-key">GPU / WebGL</div>
+                  <div class="kv-val mono" id="kv-webgl">—</div>
+                </div>
+                <div class="kv-item">
+                  <div class="kv-key">Behavior</div>
+                  <div class="kv-val mono" id="kv-behavior">—</div>
+                </div>
+                <div class="kv-item">
+                  <div class="kv-key">Server Headers</div>
+                  <div class="kv-val mono" id="kv-server">—</div>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </article>
+      </section>
+
+      <section id="simulator">
+        <div class="section-head">
+          <div>
+            <h2>Environment Simulator</h2>
+            <p class="section-desc">
+              Test the exact <code>analyzeSnapshot()</code> classifier against real cloud bots, stealth VMs, mobile WebViews, and in-app browsers.
+            </p>
+          </div>
+        </div>
+
+        <div class="sim-bar" role="tablist" aria-label="Environment Profiles" id="simulator-tabs">
+          <button type="button" class="sim-tab active" role="tab" aria-selected="true" data-profile="live" id="sim-tab-live">
+            Live (Your Browser)
+          </button>
+        </div>
+
+        <div class="sim-banner" id="sim-active-banner" hidden>
+          <div>
+            <strong>Simulation Active:</strong>
+            <span id="sim-banner-desc"></span>
+          </div>
+          <button type="button" class="btn btn-sm" id="sim-reset-live-btn">Reset to Live Browser</button>
+        </div>
+      </section>
+
+      <section id="signals">
+        <div class="section-head">
+          <div>
+            <h2>Signal Inspector</h2>
+            <p class="section-desc">
+              Every raw probe observed across client JavaScript, interactive behavior, and HTTP headers.
+            </p>
+          </div>
+        </div>
+
+        <div class="card inspector-card">
+          <div class="inspector-toolbar">
+            <div class="filter-tabs" role="tablist" aria-label="Signal Categories" id="signal-filter-tabs">
+              <button type="button" class="filter-tab active" data-category="all" id="filter-all">All</button>
+              <button type="button" class="filter-tab" data-category="cloud_bot" id="filter-cloud-bot">Cloud &amp; Bot</button>
+              <button type="button" class="filter-tab" data-category="webview" id="filter-webview">WebView &amp; In-App</button>
+              <button type="button" class="filter-tab" data-category="custom_tab_svc" id="filter-custom-tab">Custom Tab / SFSafariVC</button>
+              <button type="button" class="filter-tab" data-category="consistency" id="filter-consistency">Consistency</button>
+              <button type="button" class="filter-tab" data-category="behavior" id="filter-behavior">Behavior</button>
+              <button type="button" class="filter-tab" data-category="server" id="filter-server">Server</button>
+            </div>
+
+            <div class="inspector-actions">
+              <button type="button" class="btn btn-sm" id="copy-json-btn">Copy JSON Report</button>
+              <button type="button" class="btn btn-sm" id="download-json-btn">Download JSON</button>
+            </div>
+          </div>
+
+          <div class="summary-strip" id="signal-summary-strip">
+            <span class="summary-count">Triggered: <strong id="count-triggered">0</strong></span>
+            <span class="summary-count">Suspicious: <strong id="count-suspicious">0</strong></span>
+            <span class="summary-count">Normal: <strong id="count-normal">0</strong></span>
+            <span class="summary-count">Unavailable: <strong id="count-unavailable">0</strong></span>
+          </div>
+
+          <div class="signals-list" id="signals-list" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section id="reliability-code">
+        <div class="section-head">
+          <div>
+            <h2>Detection Capabilities &amp; Drop-In Integration</h2>
+            <p class="section-desc">
+              Where browser APIs provide deterministic proof vs. where privacy boundaries require heuristics and server hints.
+            </p>
+          </div>
+        </div>
+
+        <div class="card table-wrap" style="margin-bottom: 18px;">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th>Visitor Type</th>
+                <th>Client Reliability</th>
+                <th>Best Signals</th>
+                <th>Server-Side Boost</th>
+                <th>Recommended Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Cloud / Headless Browser</strong></td>
+                <td><span class="badge badge-allow">High</span></td>
+                <td><code>navigator.webdriver</code>, SwiftShader/llvmpipe GPU, Playwright/CDC globals, UTC locale mismatch</td>
+                <td>Datacenter ASN / CIDR, <code>Sec-CH-UA: HeadlessChrome</code>, missing <code>Accept-Language</code></td>
+                <td>Challenge or block automated traffic</td>
+              </tr>
+              <tr>
+                <td><strong>Stealth Cloud VM</strong></td>
+                <td><span class="badge badge-embedded">Medium–High</span></td>
+                <td>Own-property <code>webdriver</code> override, patched APIs, macOS/iOS UA vs Linux <code>llvmpipe</code> GPU</td>
+                <td><code>Sec-CH-UA-Platform</code> mismatch, Cloud ASN, TLS/JA4 fingerprint mismatch</td>
+                <td>Step-up behavioral or cryptographic proof</td>
+              </tr>
+              <tr>
+                <td><strong>Android WebView</strong></td>
+                <td><span class="badge badge-allow">High</span></td>
+                <td><code>; wv)</code> UA token, <code>Version/4.0</code>, injected JS interfaces (<code>ReactNativeWebView</code>, <code>Android</code>)</td>
+                <td><code>X-Requested-With: &lt;app.package&gt;</code> header sent automatically by Android WebView</td>
+                <td>Show "Open in Chrome" escape banner for OAuth/passkeys</td>
+              </tr>
+              <tr>
+                <td><strong>iOS WKWebView</strong></td>
+                <td><span class="badge badge-allow">High</span></td>
+                <td><code>AppleWebKit/</code> without <code>Safari/</code> (excluding PWAs via <code>navigator.standalone</code>), <code>webkit.messageHandlers</code></td>
+                <td>Optional custom app headers if controlled by host</td>
+                <td>Show "Open in Safari" prompt or pass deep-link fallback</td>
+              </tr>
+              <tr>
+                <td><strong>Branded In-App Browser</strong></td>
+                <td><span class="badge badge-allow">High</span></td>
+                <td>Host tokens (<code>Instagram</code>, <code>FBAN</code>/<code>FBAV</code>, <code>BytedanceWebview</code>, <code>MicroMessenger</code>, <code>Line/</code>)</td>
+                <td>Same UA token + <code>X-Requested-With</code> on Android</td>
+                <td>Offer copy-link or system browser deep-link before login</td>
+              </tr>
+              <tr>
+                <td><strong>Android Chrome Custom Tab</strong></td>
+                <td><span class="badge badge-embedded">High (referrer) / Medium</span></td>
+                <td><code>document.referrer</code> starting with <code>android-app://&lt;pkg&gt;</code>; single-entry history heuristic</td>
+                <td><code>Referer</code> header check when origin allows it</td>
+                <td>Usually supports OAuth; prompt only if custom storage needed</td>
+              </tr>
+              <tr>
+                <td><strong>iOS SFSafariViewController</strong></td>
+                <td><span class="badge badge-neutral">Heuristic (Low–Med)</span></td>
+                <td>iOS Safari UA + fresh <code>history.length === 1</code> + empty referrer + constrained dual-bar viewport</td>
+                <td>No custom server header (intentionally identical to Safari)</td>
+                <td>Never hard-block; offer subtle secondary "Open in Safari" option</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="honesty-callout" style="margin-bottom: 20px;">
+          <strong>Honesty Note on iOS SFSafariViewController &amp; Cloud Proxies:</strong>
+          Apple intentionally isolates <code>SFSafariViewController</code> from host apps and exposes no deterministic JS flag to websites, so detection is strictly heuristic. Likewise, residential-proxy cloud bots with native GPU passthrough require server-side TLS/JA4 fingerprinting and behavioral challenge layers alongside client probes.
+        </div>
+
+        <div class="code-grid">
+          <div class="card code-card">
+            <div class="code-card-head">
+              <span class="code-card-title">Client-Side Drop-In (detector.js)</span>
+              <button type="button" class="btn btn-sm" id="copy-client-snippet-btn">Copy Snippet</button>
+            </div>
+            <pre class="code-block" id="client-snippet-code">import { collectClientSnapshot, analyzeSnapshot } from './detector.js';
+
+const snapshot = await collectClientSnapshot();
+const serverSignals = await fetch('/api/inspect').then(r =&gt; r.json()).catch(() =&gt; null);
+const result = analyzeSnapshot(snapshot, serverSignals);
+
+if (result.policy === 'block_or_restrict') {
+  renderBotChallenge(result.botAssessment.score);
+} else if (result.policy === 'prompt_open_external') {
+  showOpenInSystemBrowserBanner(result.clientContext.hostApp);
+}</pre>
+          </div>
+
+          <div class="card code-card">
+            <div class="code-card-head">
+              <span class="code-card-title">Server-Side Middleware (Node / Edge)</span>
+              <button type="button" class="btn btn-sm" id="copy-server-snippet-btn">Copy Snippet</button>
+            </div>
+            <pre class="code-block" id="server-snippet-code">import { inspectRequestHeaders } from './server.mjs';
+
+export function detectionMiddleware(req, res) {
+  res.setHeader('Accept-CH', 'Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform');
+  const signals = inspectRequestHeaders(req.headers, req.socket.remoteAddress);
+
+  if (signals.xRequestedWith) {
+    // Android WebView host package name (e.g. com.acme.shopping)
+  }
+  if (signals.cloudProviderMatch || /HeadlessChrome/i.test(signals.secChUa)) {
+    // Flag datacenter ASN or headless Client Hint before HTML render
+  }
+}</pre>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>ClientLens — Dual-Axis Cloud Bot &amp; Embedded Browser Detection Kit</span>
+      <span>Zero external runtime dependencies · Runs client-only or with Node inspection API</span>
+    </div>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
